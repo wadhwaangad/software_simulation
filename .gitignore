@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.*
+!.env.example
+*.webm
+*.mp4
+coverage/
+.DS_Store
+Thumbs.db
