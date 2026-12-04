@@ -1,18 +1,21 @@
 # Digital Coach Lab
 
-A local browser sandbox for evaluating coaching agents. The learner operates small simulated apps; on each turn the selected model receives the active workspace screenshot, the task, and the conversation history. Human users can play the learner, record a WebM session, and compare coach models by changing the model setting.
+Digital Coach Lab is a browser based environment for studying software coaching. Learners work in simulated application windows while an OpenAI compatible vision model receives the active workspace image, task goal, score, and conversation. The task catalog is based on the Figma, Onshape, FL Studio, and Excel examples in Appendix C of [DigitalCoach](https://arxiv.org/abs/2606.31980), with additional spreadsheet and design practice.
 
-The task catalog covers the 18 task types listed in Appendix C of [DigitalCoach](https://arxiv.org/abs/2606.31980):
+## Simulated applications
 
-- **Figma:** Potion Bottle, Loading Animation, Responsive Card, Flower Vase.
-- **Blender:** Donut Modeling, Shading, Dropping Animation, Sprinkles.
-- **Onshape:** Saddle Bracket, Geneva Cam, Hub.
-- **FL Studio:** Beat, Melody, Song Track, Mixer.
-- **Excel:** SUMIFS Revenue Analysis, VLOOKUP Price Lookup, Pivot Table & Charts.
+- **Figma:** Potion Bottle, Loading Animation, Responsive Card, Flower Vase, and Community Event Poster.
+- **Onshape:** Saddle Bracket, Geneva Cam, and Hub.
+- **FL Studio:** Beat, Melody, Song Track, and Mixer.
+- **Excel:** SUMIFS Revenue Analysis, VLOOKUP Price Lookup, Pivot Table & Charts, plus four practice tasks.
 
-It also includes six practice tasks: four spreadsheet scenarios, a community poster, and a 3D desk scene. Each task has a live rubric and resets its workspace and coach conversation when selected.
+The app windows are rendered as full canvas interfaces with recognizable menus, toolbars, panels, work surfaces, and visible document state. Learners click the visible controls; each interaction updates the simulated workspace, task rubric, screenshot, and event trace. Blender is not included.
 
-The lab supports human-operated sessions and simulated learner runs with fast-follower, curious-novice, and often-stuck personas. Simulated actions depend on whether the coach names a relevant next action, so the learner can pause and ask for a clearer direction. Guided-practice and independent-transfer phases are available, with a configurable turn budget and stop control. Runs capture timestamped learner/coach turns, pointer and keyboard events, guidance alignment, scores, and periodic canvas snapshots; snapshots can be scrubbed in the replay panel. Exported session JSON includes the trace and screenshots. A local run history compares completion and instruction alignment across models/personas and stores no API keys.
+## Coach and evaluation harness
+
+Choose **Human learner** to operate the workspace directly, or run a simulated learner with fast follower, curious novice, or often stuck behavior. Guided practice and independent transfer phases are available. Evaluation runs have a configurable turn budget and stop control.
+
+The trace records coach and learner turns, workspace actions, instruction alignment, scores, and periodic screenshots. Users can replay captured frames, compare recent runs, record a WebM of the rendered workspace, and export a session JSON with task state and image snapshots. Run history and settings stay in the visitor's browser; API keys are not saved.
 
 ## Run locally
 
@@ -22,22 +25,17 @@ Requires Node.js 18 or newer.
 npm start
 ```
 
-Open <http://127.0.0.1:4173>. Open **Settings** and enter an OpenRouter API key. The defaults use `https://openrouter.ai/api/v1` and `google/gemini-2.5-flash`; you can change the model to any OpenRouter vision model that accepts images. The key is kept in page memory and sent directly from your browser to OpenRouter for each request; it is not written to disk or included in this repository.
+Open <http://127.0.0.1:4173>, open **Settings**, and enter an OpenRouter key. The defaults use `https://openrouter.ai/api/v1` and `google/gemini-2.5-flash`. Change the model to any compatible vision model if needed. Requests are sent directly from the visitor's browser to the configured endpoint.
 
 ## Publish on GitHub Pages
 
-1. Create a GitHub repository and add it as this local repository's `origin` remote.
-2. Push the `main` branch.
-3. In the repository, open **Settings → Pages** and set the build and deployment source to **GitHub Actions**.
-4. The included workflow deploys the static site on each push to `main`. Its URL appears under **Actions** or **Settings → Pages**.
-5. Visit the site, open **Settings**, and enter your own OpenRouter key. Each visitor must supply their own key; never put a key in the repository or workflow.
+1. Push the `main` branch to the repository.
+2. In **Settings → Pages**, set the source to **GitHub Actions**.
+3. The included workflow publishes the static site on each push. Open **Actions** or **Settings → Pages** to find the URL.
+4. Each visitor provides their own API key in the site settings.
 
-The Pages build is fully static, and all app assets use relative paths so project-site URLs work. Model requests go from each visitor's browser to OpenRouter; OpenRouter documents the chat completions image-input format used here ([API overview](https://openrouter.ai/developers), [vision guide](https://openrouter.ai/collections/vision-models/)).
+The site uses relative local asset paths and does not need a Jekyll `/docs` source.
 
-## What is simulated
+## Scope and attribution
 
-This is a task-level twin, not an exact clone of Figma, Blender, Onshape, FL Studio, or Excel. The catalog provides app-specific visual workspaces and task controls with simple milestone scoring; it does not reproduce the original software's full editing behavior, task starter files, or the dataset's 72 human sessions. It does not import the DigitalCoach recordings or transcripts. The task names and summaries are based on the paper's appendix; the task descriptions here are paraphrased.
-
-## Git
-
-The repository is initialized on branch `main`. `.gitignore` excludes credentials, generated recordings, and dependency folders. No remote is configured; add your own remote and push when ready.
+This is an independent task-level simulation, not a clone of Figma, Onshape, FL Studio, or Excel. It does not run those applications, reproduce their full behavior, or include the DigitalCoach recordings and transcripts. Task names follow the paper's appendix; task instructions are paraphrased. The four Blender examples have been intentionally removed from this project's catalog.
