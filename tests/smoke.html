@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Digital Coach Lab — UI smoke test</title>
+<style>body{font:13px system-ui;margin:16px}iframe{width:1500px;height:1000px;border:1px solid #ccc}pre{white-space:pre-wrap}</style></head>
+<body>
+<pre id="out">running…</pre>
+<iframe id="f" src="../index.html"></iframe>
+<script type="module">
+// Loads the real page, opens every task, and fuzzes the canvas with clicks,
+// drags, wheel and key presses. Any uncaught error fails the test.
+const f = document.getElementById('f');
+const out = document.getElementById('out');
+const errors = [];
+const lines = [];
+await new Promise(r => f.addEventListener('load', r, { once: true }));
+const w = f.contentWindow;
+w.addEventListener('error', e => errors.push(String(e.error?.stack || e.message)));
+w.addEventListener('unhandledrejection', e => errors.push('rejection: ' + (e.reason?.stack || e.reason)));
+for (let i = 0; i < 50 && !w.__lab; i++) await new Promise(r => setTimeout(r, 50));
+const lab = w.__lab;
+const canvas = w.document.getElementById('workspace');
+let seed = 7;
+const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+const fire = (type, x, y, extra = {}) => {
+  const r = canvas.getBoundingClientRect();
+  const opts = { bubbles: true, cancelable: true, clientX: r.left + x * r.width / 1200, clientY: r.top + y * r.height / 720, pointerId: 1, button: 0, buttons: type === 'pointerup' ? 0 : 1, isPrimary: true, ...extra };
+  canvas.dispatchEvent(type.startsWith('pointer') ? new w.PointerEvent(type, opts) : new w.MouseEvent(type, opts));
+};
+const key = (k, extra = {}) => canvas.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...extra }));
+for (const t of lab.TASKS) {
+  const before = errors.length;
+  const sel = w.document.getElementById('task-select');
+  sel.value = t.id;
+  sel.dispatchEvent(new w.Event('change'));
+  let acts = 0;
+  const off = lab.session.onEvent(e => { if (e.type === 'action') acts++; });
+  for (let i = 0; i < 260; i++) {
+    const x = rnd() * 1200, y = rnd() * 720, r = rnd();
+    fire('pointermove', x, y, { buttons: 0 });
+    if (r < 0.55) { fire('pointerdown', x, y); fire('pointerup', x, y); }
+    else if (r < 0.7) { fire('pointerdown', x, y); fire('pointermove', x + 40, y + 25); fire('pointerup', x + 40, y + 25); }
+    else if (r < 0.75) { fire('pointerdown', x, y); fire('pointerup', x, y); fire('dblclick', x, y); }
+    else if (r < 0.8) fire('contextmenu', x, y, { button: 2 });
+    else if (r < 0.85) canvas.dispatchEvent(new w.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 120, clientX: canvas.getBoundingClientRect().left + x / 1.5, clientY: canvas.getBoundingClientRect().top + y / 1.5 }));
+    else key(['a', '5', '=', 'Enter', 'Escape', 'Backspace', 'Delete', 'ArrowDown', 'Tab', 'z', 'c', 'v', 'r', 'o', 't'][Math.floor(rnd() * 15)], { ctrlKey: rnd() < 0.2 });
+    if (i % 40 === 0) lab.ws.render();
+  }
+  lab.ws.render();
+  lab.ws.undo(); lab.ws.redo(); lab.ws.render();
+  const shot = lab.ws.screenshot(600);
+  off();
+  lines.push(`${errors.length > before ? 'FAIL' : 'PASS'}  ${t.id}: ${acts} actions from fuzzing, screenshot ${Math.round(shot.length / 1024)} KB, describe ${lab.ws.app.describe().length} chars`);
+}
+out.textContent = (errors.length ? `${errors.length} ERRORS\n\n` + [...new Set(errors)].slice(0, 12).join('\n\n') + '\n\n' : 'NO ERRORS\n\n') + lines.join('\n');
+document.title = errors.length ? 'FAIL' : 'PASS';
+</script>
+</body>
+</html>

@@ -1,10 +1,162 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Digital Coach Lab</title><link rel="stylesheet" href="style.css"></head>
-<body><header><div class="brand"><span class="mark">D</span><div><b>Digital Coach Lab</b><small>Interactive coaching sandbox</small></div></div><div class="top-actions"><span id="record-status" class="status"><i></i> Recording off</span><button id="record">Start recording</button><button id="settings-open" class="icon-button" aria-label="Model settings">⚙</button></div></header>
-<main><section class="workbench"><div class="work-title"><div><span class="eyebrow">DIGITAL WORKSPACE · GUIDED PRACTICE</span><h1 id="task-title">Build a monthly sales summary</h1><p>Work in a simulated desktop app. The coach sees the application window with every message.</p></div><div class="task-actions"><select id="task-select" aria-label="Choose a learning task"></select><button id="reset" class="quiet">Reset task</button></div></div>
-<div class="task-card"><div class="task-icon">✳</div><div><b>Your goal</b><p id="task-description">Calculate each region’s total sales in column E, then identify the top performing region in B10.</p></div><div class="progress"><span id="progress-text">0 / 3</span><div class="bar"><i id="progress-bar"></i></div></div></div>
-<div class="app-window"><div class="app-bar"><span class="traffic"><i></i><i></i><i></i></span><b>Q2 Regional Sales</b><span class="saved">All changes saved</span></div><div class="toolbar"><button><b>↶</b></button><button><b>↷</b></button><span class="separator"></span><button class="select-style">100%⌄</button><span class="separator"></span><button><b>B</b></button><button><i>I</i></button><button class="muted">$</button><button class="muted">%</button><span class="separator"></span><button class="muted">≡</button></div><div id="task-tools"></div><div class="formula"><span id="cell-name">A1</span><b>fx</b><input id="formula-input" aria-label="Cell value" placeholder="Select a cell to edit"></div><div class="sheet-scroll"><canvas id="sheet" width="900" height="480" aria-label="Interactive software workspace"></canvas></div><div class="sheet-foot"><span id="sheet-name">▦ Sheet1</span><span id="sheet-hint">Click a cell to select it · double-click to edit</span></div></div>
-<div class="task-checks"><span id="check-1">◯ &nbsp;Complete the first step</span><span id="check-2">◯ &nbsp;Complete the second step</span><span id="check-3">◯ &nbsp;Complete the third step</span></div></section>
-<aside class="coach-panel"><div class="coach-head"><div class="avatar">✳</div><div><b>AI coach</b><small><i></i> Ready to help</small></div><button id="clear-chat" class="icon-button" aria-label="Clear chat">↻</button></div><div class="coach-context"><b>Live application context</b><p>The coach gets the current app window with each message. Ask for a hint, or request a step-by-step explanation.</p></div><div id="messages" class="messages"><div class="welcome"><div class="welcome-icon">✳</div><b>Let’s work through it together.</b><p>Start by exploring the workspace. I’ll give guidance based on what’s currently on your screen.</p><button class="starter">What should I do first?</button></div></div><div class="compose"><div class="compose-tools"><span>⌖ Application screenshot attached</span><span id="frame-time">Live frame</span></div><div class="compose-box"><textarea id="prompt" rows="2" placeholder="Ask your coach a question…"></textarea><button id="send" aria-label="Send message">↑</button></div><div class="privacy-note">Your API key is used for this session only.</div></div></aside></main>
-<dialog id="settings"><form method="dialog"><div class="modal-head"><div><span class="eyebrow">MODEL CONNECTION</span><h2>Coach settings</h2></div><button class="icon-button" value="cancel">×</button></div><label>API base URL<input id="endpoint" value="https://api.openai.com/v1" placeholder="https://api.openai.com/v1"></label><label>Model<input id="model" value="gpt-4o-mini" placeholder="e.g. gpt-4o-mini"></label><label>API key<input id="api-key" type="password" autocomplete="off" placeholder="sk-…"></label><p class="modal-note">Compatible with OpenAI-style chat completions APIs. Key is held in memory and sent through the local proxy; it is not saved to disk.</p><div class="modal-actions"><button value="cancel" class="quiet">Close</button><button id="save-settings" value="default" class="primary">Save settings</button></div></form></dialog>
-<script src="app.js"></script><script src="enhancements.js"></script></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Digital Coach Lab</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="mark">D</span><div><b>Digital Coach Lab</b><small>A testbed for AI coaches in desktop software</small></div></div>
+  <div class="task-picker">
+    <label for="task-select" class="sr-only">Task</label>
+    <select id="task-select"></select>
+    <button id="reset" type="button" title="Restore the task's starting file">Reset task</button>
+  </div>
+  <div class="top-actions">
+    <button id="record" type="button"><i class="rec-dot"></i><span>Record video</span></button>
+    <button id="settings-open" type="button">⚙ Settings</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="work">
+    <div class="task-head">
+      <div class="task-meta">
+        <span id="app-badge" class="badge"></span>
+        <h1 id="task-title">Loading…</h1>
+        <p id="task-goal"></p>
+      </div>
+      <div class="score" aria-live="polite"><b id="score-text">0 / 0</b><div class="bar"><i id="score-bar"></i></div><small>rubric checks</small></div>
+    </div>
+    <ul id="rubric" class="rubric"></ul>
+
+    <div class="window"><canvas id="workspace" aria-label="Simulated application window. Click to focus; keyboard shortcuts work."></canvas></div>
+    <p class="hint">Click into the window to work in the app. Shortcuts work (Ctrl+Z undo, Ctrl+C/V, Delete…). Every action is logged and checked against the rubric live.</p>
+
+    <section class="lab">
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="evaluate" aria-selected="true">Evaluate a coach</button>
+        <button role="tab" data-tab="log" aria-selected="false">Event log <span id="log-count" class="count">0</span></button>
+        <button role="tab" data-tab="replay" aria-selected="false">Replay <span id="snap-count" class="count">0</span></button>
+        <button role="tab" data-tab="history" aria-selected="false">Run history <span id="run-count" class="count">0</span></button>
+      </nav>
+
+      <div class="panel" data-panel="evaluate">
+        <p class="panel-intro">A simulated learner (an LLM with a persona) chats with the coach and operates this app through the same UI actions you use. It never sees the rubric, so the score reflects whether the coaching actually worked.</p>
+        <div class="eval-grid">
+          <label>Learner persona
+            <select id="persona">
+              <option value="fast">Fast follower</option>
+              <option value="novice">Curious novice</option>
+              <option value="stuck">Often gets stuck</option>
+            </select>
+          </label>
+          <label>Phase
+            <select id="phase">
+              <option value="guided">Guided practice</option>
+              <option value="transfer">Independent transfer</option>
+            </select>
+          </label>
+          <label>Max coach turns <input id="max-turns" type="number" min="1" max="30" value="10"></label>
+          <label>Scope
+            <select id="scope">
+              <option value="task">This task</option>
+              <option value="app">Every task in this app</option>
+              <option value="all">Every task</option>
+            </select>
+          </label>
+          <div class="eval-actions">
+            <button id="run" type="button" class="primary">▶ Run evaluation</button>
+            <button id="stop" type="button" class="danger" hidden>■ Stop</button>
+          </div>
+        </div>
+        <div id="run-status" class="run-status">Idle.</div>
+        <div id="run-metrics" class="metrics"></div>
+        <div class="row-actions">
+          <button id="export-session" type="button">Export session JSON</button>
+          <span class="muted">Includes the event trace, conversation, rubric, final app state and screenshots. Never includes your API key.</span>
+        </div>
+      </div>
+
+      <div class="panel" data-panel="log" hidden>
+        <div class="row-actions">
+          <select id="log-filter">
+            <option value="all">All events</option>
+            <option value="action">UI actions</option>
+            <option value="chat">Conversation</option>
+            <option value="milestone">Rubric milestones</option>
+            <option value="run">Runs &amp; errors</option>
+          </select>
+          <span class="muted">Newest first. Times are seconds since the session started.</span>
+        </div>
+        <ol id="events" class="events"></ol>
+      </div>
+
+      <div class="panel" data-panel="replay" hidden>
+        <div class="row-actions">
+          <button id="capture" type="button">Capture now</button>
+          <input id="replay-range" type="range" min="0" max="0" value="0" aria-label="Snapshot">
+          <span id="replay-caption" class="muted">No snapshots yet. They are captured at every coach turn, learner step and rubric milestone.</span>
+        </div>
+        <img id="replay-image" alt="Workspace snapshot" hidden>
+      </div>
+
+      <div class="panel" data-panel="history" hidden>
+        <div class="row-actions">
+          <button id="export-csv" type="button">Export CSV</button>
+          <button id="clear-history" type="button" class="quiet">Clear history</button>
+          <span class="muted">Stored only in this browser.</span>
+        </div>
+        <div class="table-wrap"><table id="history"><thead><tr><th>When</th><th>Task</th><th>Coach model</th><th>Learner</th><th>Context</th><th>Result</th><th>Turns</th><th>Actions (failed)</th><th>Words/turn</th></tr></thead><tbody></tbody></table></div>
+        <div id="history-summary" class="metrics"></div>
+      </div>
+    </section>
+  </section>
+
+  <aside class="coach">
+    <div class="coach-head">
+      <div class="avatar">✳</div>
+      <div><b>AI coach</b><small id="coach-status">Add an API key in Settings to start</small></div>
+      <button id="clear-chat" type="button" class="icon" title="Start a new conversation">↻</button>
+    </div>
+    <div class="coach-context" id="context-note"></div>
+    <div id="messages" class="messages" aria-live="polite"></div>
+    <form id="compose" class="compose">
+      <textarea id="prompt" rows="2" placeholder="Ask the coach about what's on your screen…"></textarea>
+      <button id="send" type="submit" aria-label="Send">↑</button>
+    </form>
+    <div class="compose-hint">Enter to send · Shift+Enter for a new line · a screenshot of the window is attached</div>
+  </aside>
+</main>
+
+<dialog id="settings">
+  <form method="dialog" id="settings-form">
+    <div class="modal-head"><div><span class="eyebrow">MODEL CONNECTION</span><h2>Settings</h2></div><button value="cancel" class="icon" aria-label="Close">×</button></div>
+    <label>API base URL <input id="endpoint" placeholder="https://openrouter.ai/api/v1" autocomplete="off"></label>
+    <label>API key <input id="api-key" type="password" autocomplete="off" placeholder="sk-…"></label>
+    <label class="check"><input id="remember-key" type="checkbox"> Remember the key in this browser tab until it closes</label>
+    <div class="two">
+      <label>Coach model <input id="coach-model" placeholder="google/gemini-2.5-flash"></label>
+      <label>Learner model <input id="learner-model" placeholder="same as coach"></label>
+    </div>
+    <label>What the coach observes
+      <select id="coach-context">
+        <option value="screenshot">Screenshot only</option>
+        <option value="actions">Screenshot + the learner's action trace</option>
+        <option value="full">Screenshot + action trace + UI text summary</option>
+      </select>
+    </label>
+    <div class="two">
+      <label class="check"><input id="learner-vision" type="checkbox" checked> Simulated learner sees screenshots</label>
+      <label>Seed <input id="seed" type="number" value="20261202"></label>
+    </div>
+    <p class="modal-note">Requests go directly from this page to the endpoint you set (any OpenAI-compatible chat API that accepts images). Settings are saved in this browser; the key is kept in memory unless you tick the box above, and it is never written to exports or run history.</p>
+    <div class="modal-actions"><button value="cancel" class="quiet">Cancel</button><button id="save-settings" value="save" class="primary">Save</button></div>
+  </form>
+</dialog>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

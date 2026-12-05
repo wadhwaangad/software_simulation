@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Digital Coach Lab — evaluation loop test</title>
+<style>body{font:13px system-ui;margin:16px}iframe{width:1500px;height:1000px;border:1px solid #ccc}pre{white-space:pre-wrap}</style></head>
+<body>
+<pre id="out">running…</pre>
+<iframe id="f"></iframe>
+<script type="module">
+// Runs the real "Run evaluation" loop with the model API mocked: the coach
+// returns canned text and the simulated learner replays the reference
+// solution a few actions per turn. Verifies the loop, telemetry and history.
+import { SOLUTIONS } from './solutions.js';
+const out = document.getElementById('out');
+const f = document.getElementById('f');
+const lines = [];
+let fails = 0;
+const ok = (c, name, d = '') => { if (!c) fails++; lines.push(`${c ? 'PASS' : 'FAIL'}  ${name}${!c && d ? ' — ' + d : ''}`); };
+
+const saved = { s: localStorage.getItem('digitalCoachSettings.v3'), r: localStorage.getItem('digitalCoachRuns.v3') };
+localStorage.setItem('digitalCoachSettings.v3', JSON.stringify({ endpoint: 'http://localhost:9/v1', coachModel: 'mock/coach', learnerModel: 'mock/learner', coachContext: 'full', learnerVision: true, seed: 1 }));
+localStorage.removeItem('digitalCoachRuns.v3');
+
+for (const taskId of ['fl-beat', 'excel-vlookup']) {
+  f.src = '../index.html?run=' + taskId + '#' + taskId;
+  await new Promise(r => f.addEventListener('load', r, { once: true }));
+  const w = f.contentWindow;
+  for (let i = 0; i < 50 && !w.__lab; i++) await new Promise(r => setTimeout(r, 50));
+  const errors = [];
+  w.addEventListener('error', e => errors.push(String(e.message)));
+  const steps = SOLUTIONS[taskId].filter(s => Array.isArray(s));
+  let cursor = 0, coachCalls = 0, learnerCalls = 0, sawImage = false, sawTrace = false;
+  w.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    const sys = body.messages[0].content;
+    const last = body.messages[body.messages.length - 1];
+    let content;
+    if (/role-playing a human learner/.test(sys)) {
+      learnerCalls++;
+      const batch = steps.slice(cursor, cursor + 4); cursor += batch.length;
+      content = 'Sure!\n```json\n' + JSON.stringify({ thought: 'Following the coach.', actions: batch.map(([name, args]) => ({ name, args })), say: batch.length ? 'Done, what next?' : 'I think I finished.' }) + '\n```';
+    } else {
+      coachCalls++;
+      sawImage ||= Array.isArray(last.content) && last.content.some(p => p.type === 'image_url' && /^data:image\//.test(p.image_url.url));
+      sawTrace ||= Array.isArray(last.content) && /Actions the learner took/.test(last.content[0].text);
+      content = 'Click the **Channel rack** and try the next step.';
+    }
+    return new w.Response(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  w.document.getElementById('max-turns').value = '8';
+  w.document.getElementById('run').click();
+  for (let i = 0; i < 600 && !w.document.getElementById('stop').hidden; i++) await new Promise(r => setTimeout(r, 100));
+  for (let i = 0; i < 600 && w.document.getElementById('stop').hidden === false; i++) await new Promise(r => setTimeout(r, 100));
+  await new Promise(r => setTimeout(r, 300));
+  const lab = w.__lab;
+  const runs = JSON.parse(localStorage.getItem('digitalCoachRuns.v3') || '[]');
+  const rec = runs[0];
+  ok(!errors.length, `${taskId}: no page errors`, errors.join('; '));
+  ok(lab.rubric.every(Boolean), `${taskId}: learner completed the task through the loop`, JSON.stringify(lab.rubric));
+  ok(rec && rec.taskId === taskId && rec.success && rec.turnToSuccess >= 1, `${taskId}: run recorded in history as a success`, JSON.stringify(rec));
+  ok(rec && rec.learnerActions === steps.length && rec.failedActions === 0, `${taskId}: every learner action executed`, rec && `${rec.learnerActions}/${steps.length}, failed ${rec.failedActions}`);
+  ok(coachCalls >= 1 && learnerCalls >= 1, `${taskId}: coach and learner were both called`, `${coachCalls}/${learnerCalls}`);
+  ok(sawImage, `${taskId}: coach received a screenshot`);
+  ok(sawTrace, `${taskId}: coach received the action trace (context = full)`);
+  ok(lab.session.events.some(e => e.type === 'milestone' && e.passed), `${taskId}: milestones logged`);
+  ok(lab.session.snapshots.length >= 3, `${taskId}: replay snapshots captured`, String(lab.session.snapshots.length));
+  ok(w.document.querySelectorAll('.msg.learner.sim .chip').length >= 1, `${taskId}: learner actions shown as chips in chat`);
+  ok(!JSON.stringify(lab.session.events).includes('apiKey'), `${taskId}: telemetry has no key field`);
+}
+out.textContent = `${fails ? fails + ' FAILED' : 'ALL PASSED'}\n\n` + lines.join('\n');
+document.title = fails ? 'FAIL' : 'PASS';
+for (const [k, v] of [['digitalCoachSettings.v3', saved.s], ['digitalCoachRuns.v3', saved.r]]) v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v);
+</script>
+</body>
+</html>
