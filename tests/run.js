@@ -21,7 +21,7 @@ const ok = (cond, name, detail = '') => {
     D4: '=AVERAGE(C2:C4)', D5: '=IF(C3>200,"big","small")', D6: '=VLOOKUP("East",A2:C4,3,FALSE)',
     D7: '=C2/0', D8: '=D9', D9: '=D8', D10: '=SUMIF(A2:A4,"West",C2:C4)', D11: '=COUNTIF(C2:C4,">=100")',
     D12: '=-2^2', D13: '="a"&1+1', D14: '=INDEX(A2:A4,MATCH(MAX(C2:C4),C2:C4,0))', D15: '=Other!A1*2',
-    D16: '=ROUND(10/3,2)', D17: '=VLOOKUP("Zed",A2:C4,2,FALSE)', D18: '=NOPE(1)', D19: '=10%*50', D20: '=MAX(C2:C4)-MIN(C2:C4)',
+    D16: '=ROUND(10/3,2)', D17: '=VLOOKUP("Zed",A2:C4,2,FALSE)', D18: '=NOPE(1)', D19: '=10%*50', D20: '=MAX(C2:C4)-MIN(C2:C4)', D21: '=SUMIFS(C:C,A:A,"West",B:B,"Q2")', D22: '=SUM(Other!A:A)',
   };
   const ev = new Evaluator([{ name: 'Sheet1', cells }, { name: 'Other', cells: { A1: '21' } }]);
   const v = ref => { const m = /^([A-Z])(\d+)$/.exec(ref); return ev.value('Sheet1', Number(m[2]) - 1, m[1].charCodeAt(0) - 65); };
@@ -45,6 +45,9 @@ const ok = (cond, name, detail = '') => {
   ok(Math.abs(v('D19') - 5) < 1e-9, 'percent literal');
   ok(v('D20') === 200, 'MAX - MIN');
   ok(shiftFormula('=SUM(B2:D2)', 1, 0) === '=SUM(B3:D3)', 'relative refs shift on fill down');
+  ok(v('D21') === 50, 'whole-column ranges (C:C) in SUMIFS');
+  ok(v('D22') === 21, 'sheet-qualified whole-column range');
+  ok(shiftFormula('=SUMIFS(E:E,$B:$B,G2)', 1, 1) === '=SUMIFS(F:F,$B:$B,H3)', 'column ranges shift horizontally only');
   ok(shiftFormula('=$A$1+A$1+$A1+A1', 2, 1) === '=$A$1+B$1+$A3+B3', 'absolute/mixed refs respected');
   ok(shiftFormula('=VLOOKUP($B2,Prices!$A$2:$E$7,3,FALSE)', 3, 0) === '=VLOOKUP($B5,Prices!$A$2:$E$7,3,FALSE)', 'sheet-qualified refs shift');
   ok(shiftFormula('="B2"&B2', 1, 0) === '="B2"&B3', 'string literals are not shifted');

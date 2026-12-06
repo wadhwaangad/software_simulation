@@ -38,7 +38,7 @@ export function parseRange(s) {
 export const rangeName = g => refName(g.r0, g.c0) + (g.r0 === g.r1 && g.c0 === g.c1 ? '' : ':' + refName(g.r1, g.c1));
 
 // ---------------------------------------------------------------- tokenizer
-const TOKEN = /\s*(?:("(?:[^"]|"")*")|((?:'[^']+'|[A-Za-z_][\w.]*)!\$?[A-Za-z]{1,3}\$?\d+)|(\$?[A-Za-z]{1,3}\$?\d+(?![\w(]))|(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+)|([A-Za-z_][\w.]*)|(<>|<=|>=|[-+*/^&=<>(),:%]))/y;
+const TOKEN = /\s*(?:("(?:[^"]|"")*")|((?:(?:'[^']+'|[A-Za-z_][\w.]*)!)?\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}(?![\w(!]))|((?:'[^']+'|[A-Za-z_][\w.]*)!\$?[A-Za-z]{1,3}\$?\d+)|(\$?[A-Za-z]{1,3}\$?\d+(?![\w(]))|(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+)|([A-Za-z_][\w.]*)|(<>|<=|>=|[-+*/^&=<>(),:%]))/y;
 
 export function tokenize(src) {
   const out = [];
@@ -53,11 +53,12 @@ export function tokenize(src) {
     const raw = m[0].trimStart();
     let t;
     if (m[1] !== undefined) t = { type: 'str', v: m[1].slice(1, -1).replace(/""/g, '"') };
-    else if (m[2] !== undefined) t = { type: 'ref', v: m[2] };
+    else if (m[2] !== undefined) t = { type: 'cols', v: m[2] };
     else if (m[3] !== undefined) t = { type: 'ref', v: m[3] };
-    else if (m[4] !== undefined) t = { type: 'num', v: Number(m[4]) };
-    else if (m[5] !== undefined) t = { type: 'id', v: m[5].toUpperCase() };
-    else t = { type: 'op', v: m[6] };
+    else if (m[4] !== undefined) t = { type: 'ref', v: m[4] };
+    else if (m[5] !== undefined) t = { type: 'num', v: Number(m[5]) };
+    else if (m[6] !== undefined) t = { type: 'id', v: m[6].toUpperCase() };
+    else t = { type: 'op', v: m[7] };
     t.pos = start;
     t.len = raw.length;
     out.push(t);
@@ -95,6 +96,12 @@ export function parse(src) {
     if (!t) throw new SyntaxError('Formula ends unexpectedly');
     if (t.type === 'num') return { t: 'num', v: t.v };
     if (t.type === 'str') return { t: 'str', v: t.v };
+    if (t.type === 'cols') {
+      // Whole-column range such as E:E or Prices!$A:$C (bounded at evaluation time).
+      const { sheet, ref } = splitSheetRef(t.v);
+      const [a, b] = ref.replace(/\$/g, '').split(':').map(colToNum);
+      return { t: 'range', sheet, r0: 0, c0: Math.min(a, b), r1: Infinity, c1: Math.max(a, b) };
+    }
     if (t.type === 'ref') {
       const { sheet, ref } = splitSheetRef(t.v);
       const a = parseRef(ref);
@@ -171,6 +178,11 @@ export class Evaluator {
   }
 
   sheet(name) { return this.byName.get(String(name).toLowerCase()); }
+  lastRow(name) {
+    let max = 0;
+    for (const k of Object.keys(this.sheet(name)?.cells || {})) { const r = Number(/\d+$/.exec(k)?.[0]) - 1; if (r > max) max = r; }
+    return max;
+  }
   raw(sheetName, r, c) { return this.sheet(sheetName)?.cells[refName(r, c)] ?? ''; }
 
   value(sheetName, r, c) {
@@ -211,7 +223,8 @@ export class Evaluator {
         const sh = n.sheet ?? ctxSheet;
         if (!this.sheet(sh)) return err('#REF!');
         const rows = [];
-        for (let r = n.r0; r <= n.r1; r++) {
+        const r1 = n.r1 === Infinity ? this.lastRow(sh) : n.r1;
+        for (let r = n.r0; r <= r1; r++) {
           const row = [];
           for (let c = n.c0; c <= n.c1; c++) row.push(this.value(sh, r, c));
           rows.push(row);
@@ -480,6 +493,19 @@ export function shiftFormula(src, dr, dc) {
   let last = 0;
   const body = src.slice(1);
   for (const t of toks) {
+    if (t.type === 'cols') {
+      out += body.slice(last, t.pos);
+      const bang = t.v.lastIndexOf('!');
+      const prefix = bang >= 0 ? t.v.slice(0, bang + 1) : '';
+      const parts = t.v.slice(bang + 1).split(':').map(part => {
+        const [, abs, col] = /^(\$?)([A-Za-z]{1,3})$/.exec(part);
+        const c = abs ? colToNum(col) : colToNum(col) + dc;
+        return c < 0 ? null : abs + numToCol(c);
+      });
+      out += parts.includes(null) ? '#REF!' : prefix + parts.join(':');
+      last = t.pos + t.len;
+      continue;
+    }
     if (t.type !== 'ref') continue;
     out += body.slice(last, t.pos);
     const { sheet, ref } = splitSheetRef(t.v);
@@ -505,7 +531,7 @@ export function functionsUsed(src) {
 export function refsUsed(src) {
   if (typeof src !== 'string' || !src.startsWith('=')) return [];
   try {
-    return tokenize(src.slice(1)).filter(t => t.type === 'ref').map(t => {
+    return tokenize(src.slice(1)).filter(t => t.type === 'ref' || t.type === 'cols').map(t => {
       const { sheet, ref } = splitSheetRef(t.v);
       return (sheet ? sheet + '!' : '') + ref.replace(/\$/g, '').toUpperCase();
     });
