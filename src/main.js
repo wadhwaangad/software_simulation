@@ -5,6 +5,7 @@ import { Workspace } from './workspace.js';
 import { TASKS, evaluate, APP_ORDER } from './tasks.js';
 import { coachTurn } from './coach.js';
 import { learnerTurn, OPENERS, PERSONAS } from './learner.js';
+import { EXAMPLE } from './example.js';
 import { Session, loadHistory, saveRun, clearHistory, historyCSV, download } from './session.js';
 
 const $ = s => document.querySelector(s);
@@ -55,7 +56,7 @@ function buildPicker() {
     o.value = t.id;
     groups[t.group || t.app].append(o);
   }
-  sel.onchange = () => { if (!run) loadTask(sel.value); };
+  sel.onchange = () => { if (!run && !demo) loadTask(sel.value); };
 }
 
 function loadTask(id) {
@@ -124,6 +125,11 @@ function renderWelcome() {
     starters.append(b);
   }
   w.append(starters);
+  const demo = el('button', 'example-btn', '▶ Watch an example session');
+  demo.type = 'button';
+  demo.title = 'A scripted coach and learner work through a task. No API key needed.';
+  demo.onclick = playExample;
+  w.append(demo);
   box.append(w);
   updateContextNote();
 }
@@ -200,7 +206,7 @@ async function askCoach(signal) {
 async function sendHuman() {
   const input = $('#prompt');
   const text = input.value.trim();
-  if (!text || busy || run) return;
+  if (!text || busy || run || demo) return;
   if (!ensureKey()) return;
   busy = true;
   $('#send').disabled = true;
@@ -305,7 +311,7 @@ function finishRecord(t0) {
 }
 
 async function startRuns() {
-  if (run || busy) return;
+  if (run || busy || demo) return;
   if (!ensureKey()) return;
   const scope = $('#scope').value;
   const list = scope === 'task' ? [task] : scope === 'app' ? TASKS.filter(t => t.app === task.app) : TASKS;
@@ -367,6 +373,59 @@ function renderMetrics(r) {
     m((r.avgLatencyMs / 1000).toFixed(1) + ' s', 'coach latency'),
     m(r.milestones.length ? r.milestones.map(x => 'T' + x.turn).join(' ') : '—', 'milestone turns'),
   );
+}
+
+// ------------------------------------------------------------------ example
+// Plays a scripted coaching session (src/example.js) with no model calls.
+// The learner's actions go through ws.act like any run, so the rubric, event
+// log and replay snapshots update live.
+let demo = null;
+async function playExample() {
+  if (run || busy || demo) return;
+  demo = new AbortController();
+  const { signal } = demo;
+  const lock = on => {
+    for (const id of ['#run', '#task-select', '#reset', '#send']) $(id).disabled = on;
+    $('#stop').hidden = !on;
+  };
+  lock(true);
+  const wait = ms => new Promise(r => { const t = setTimeout(r, ms); signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
+  try {
+    loadTask(EXAMPLE.task);
+    bubble('system', `Example session · ${task.title} · scripted coach and learner, no API key needed. Watch the window and the rubric above.`);
+    session.log('example_start', { task: task.id });
+    status('Example: the learner opens the session…');
+    await wait(900);
+    bubble('learner', EXAMPLE.opener, { sim: true, who: 'Learner · example' });
+    for (const [i, step] of EXAMPLE.steps.entries()) {
+      if (signal.aborted) break;
+      status(`Example step ${i + 1}/${EXAMPLE.steps.length}: ${step.move}`);
+      setStatus('Looking at the screen', true);
+      await wait(1100);
+      if (signal.aborted) break;
+      bubble('coach', step.coach, { who: `Coach · ${step.move}`, meta: 'preloaded instruction' });
+      idleStatus();
+      await wait(1800);
+      const results = [];
+      for (const [name, args] of step.actions) {
+        if (signal.aborted) break;
+        const r = ws.act(name, args, 'learner');
+        results.push({ name, args, ok: r.ok, error: r.error, summary: summarize({ name, args }) });
+        await wait(700);
+      }
+      if (signal.aborted) break;
+      if (step.say) bubble('learner', step.say, { sim: true, who: 'Learner · example', actions: results });
+      snapshot(`Example step ${i + 1}: ${step.move}`);
+      await wait(900);
+    }
+    const n = rubric.filter(Boolean).length;
+    status(signal.aborted ? 'Example stopped.' : `Example finished: ${n}/${rubric.length} rubric checks passed. Reset the task to try it yourself, or add an API key to evaluate a real coach.`, signal.aborted ? '' : 'ok');
+    session.log('example_end', { task: task.id, passed: n, total: rubric.length, stopped: signal.aborted });
+  } finally {
+    demo = null;
+    lock(false);
+    idleStatus();
+  }
 }
 
 // ------------------------------------------------------------------- panels
@@ -511,9 +570,10 @@ $('#settings-open').onclick = openSettings;
 $('#settings-form').addEventListener('submit', (e) => { if (e.submitter?.value === 'save') saveSettings(); });
 $('#compose').addEventListener('submit', (e) => { e.preventDefault(); sendHuman(); });
 $('#prompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendHuman(); } });
-$('#clear-chat').onclick = () => { if (run) return; conversation = []; pendingActions = []; renderWelcome(); session.log('chat_cleared'); };
+$('#clear-chat').onclick = () => { if (run || demo) return; conversation = []; pendingActions = []; renderWelcome(); session.log('chat_cleared'); };
 $('#run').onclick = startRuns;
-$('#stop').onclick = () => { run?.stop(); status('Stopping…'); };
+$('#stop').onclick = () => { run?.stop(); demo?.abort(); status('Stopping…'); };
+$('#example').onclick = playExample;
 $('#export-session').onclick = () => {
   const data = session.export({ task, settings, rubric: task.checks.map((c, i) => ({ label: c.label, passed: !!rubric[i] })), state: ws.app.state, conversation, runs: loadHistory().filter(r => new Date(r.at) >= new Date(session.startedAt)) });
   download(`digital-coach-${task.id}-${session.id.slice(0, 8)}.json`, JSON.stringify(data, null, 2), 'application/json');

@@ -4,13 +4,17 @@ Digital Coach Lab is a browser testbed for AI coaches that guide people through 
 
 The task catalog follows the Figma, Onshape, FL Studio and Excel examples in Appendix C of [DigitalCoach](https://arxiv.org/abs/2606.31980), plus four spreadsheet practice tasks.
 
+## Example session
+
+Click **Watch an example session** in the coach panel, or **Watch an example** under *Evaluate a coach*. You don't need an API key. A scripted coach with preloaded instructions guides a learner through the paper's SUMIFS task in the real window. The learner makes a common mistake: it fills the formula right without `$` locks, so I2 shows 0. The coach diagnoses the mistake from the screen and explains mixed references. Each coach message is labelled with its coaching method from the paper (Plan, Direct instruction, Diagnosis, Explanation, Reflection and so on). Every step runs through the action API, so the rubric, event log and replay update just as they do in a real evaluation. The script is in `src/example.js`.
+
 ## What is simulated
 
 Each app is a working, canvas-rendered model of the real tool, so what the coach sees in the screenshot is exactly what the learner sees.
 
 | App | What works | Tasks |
 | --- | --- | --- |
-| **Excel** | Formula engine (≈40 functions incl. SUMIFS, VLOOKUP, INDEX/MATCH, XLOOKUP), cross-sheet references, `$` absolute refs, fill handle, copy/paste with reference shifting, point-mode formula entry, number formats, sort, PivotTables, charts | SUMIFS Revenue Analysis, VLOOKUP Price Lookup, Pivot Table & Charts, 4 practice tasks |
+| **Excel** | Formula engine (≈40 functions incl. SUMIFS, VLOOKUP, INDEX/MATCH, XLOOKUP), cross-sheet references, `$` absolute refs, fill handle, copy/paste with reference shifting, point-mode formula entry, number formats, sort, PivotTables, charts | SUMIFS Revenue Analysis, VLOOKUP Price Lookup, Pivot Table & Charts (two pivot views answering two questions), 4 practice tasks |
 | **Figma** | Layers, frames, shapes, text, pen-tool paths with curves, groups, align, auto layout, constraints and resizing, components and variants, image fills, prototype interactions with a Smart Animate preview | Community Poster, Potion Bottle, Loading Animation, Responsive Card, Flower Vase |
 | **Onshape** | Sketches on Top/Front/Right planes (lines, rectangles, circles, slots, arc slots, dimensions), extrude (new/add/remove, blind/symmetric/through all), revolve, circular pattern, feature tree; exact ray-cast solid rendering | Saddle Bracket, Geneva Cam, Hub |
 | **FL Studio** | Channel rack step sequencer, browser, piano roll (pitch, length, velocity), playlist arrangement, mixer routing, effects and faders, real WebAudio playback | Beat, Melody, Song Track, Mixer |
@@ -78,6 +82,7 @@ src/coach.js              coach prompt and turn
 src/learner.js            simulated learner personas, prompt and action parsing
 src/llm.js                OpenAI-compatible client
 src/session.js            event log, snapshots, run history, export
+src/example.js            scripted example session (no API key)
 ```
 
 To add a task, add an entry to `src/tasks.js` with a `setup` and `checks`, and add a reference solution to `tests/solutions.js`. To add an action, add it to the app's `actions` map with `args`, `help` and `run`. The simulated learner sees `args` and `help`, and the UI calls `run` through `host.act`.

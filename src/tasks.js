@@ -140,14 +140,14 @@ export const TASKS = [
   },
   {
     id: 'excel-pivot', app: 'Excel', title: 'Pivot Table & Charts', book: 'Sales by Rep',
-    goal: 'Summarize the Sales sheet with a PivotTable that shows total Revenue for each Region, add a column or bar chart of that summary, and then type the region with the highest revenue into cell I1 of the Sales sheet.',
+    goal: 'Answer two business questions with PivotTables built from the Sales sheet. First, make a PivotTable of total Revenue by Region, add a column or bar chart of it, and type the top region into I1. Second, make another PivotTable of total Revenue by Rep and type the top rep into I2.',
     setup: {
       sheets: [{
         name: 'Sales',
         colW: { A: 70, B: 76, C: 80, D: 60, E: 56, F: 80, G: 24, H: 90, I: 100 },
         rows: [
           ['Region', 'Rep', 'Product', 'Month', 'Units', 'Revenue', '', 'Top region:', ''],
-          ['North', 'Avery', 'Audio', 'Jan', 12, 2160], ['South', 'Blake', 'Video', 'Jan', 9, 2790], ['East', 'Casey', 'Audio', 'Jan', 15, 2700],
+          ['North', 'Avery', 'Audio', 'Jan', 12, 2160, '', 'Top rep:'], ['South', 'Blake', 'Video', 'Jan', 9, 2790], ['East', 'Casey', 'Audio', 'Jan', 15, 2700],
           ['West', 'Devon', 'Video', 'Jan', 14, 4340], ['North', 'Avery', 'Video', 'Feb', 8, 2480], ['South', 'Blake', 'Audio', 'Feb', 11, 1980],
           ['East', 'Casey', 'Video', 'Feb', 7, 2170], ['West', 'Devon', 'Audio', 'Feb', 16, 2880], ['North', 'Emery', 'Audio', 'Mar', 10, 1800],
           ['South', 'Blake', 'Video', 'Mar', 12, 3720], ['East', 'Finley', 'Audio', 'Mar', 9, 1620], ['West', 'Devon', 'Video', 'Mar', 13, 4030],
@@ -155,7 +155,7 @@ export const TASKS = [
           ['West', 'Harper', 'Audio', 'Apr', 10, 1800], ['North', 'Avery', 'Audio', 'May', 13, 2340], ['South', 'Gray', 'Video', 'May', 5, 1550],
           ['East', 'Casey', 'Audio', 'May', 12, 2160], ['West', 'Harper', 'Video', 'May', 9, 2790],
         ],
-        fmt: { H1: { bold: true }, I1: { fill: '#fff4cc' } },
+        fmt: { H1: { bold: true }, I1: { fill: '#fff4cc' }, H2: { bold: true }, I2: { fill: '#fff4cc' } },
       }],
     },
     checks: [
@@ -170,6 +170,13 @@ export const TASKS = [
         rows(2, 21).forEach(r => { totals[val('Sales', 'A' + r)] = (totals[val('Sales', 'A' + r)] || 0) + val('Sales', 'F' + r); });
         const top = Object.entries(totals).sort((a, b) => b[1] - a[1])[0][0];
         return textEq(val('Sales', 'I1'), top);
+      }) },
+      { label: 'A second PivotTable totals Revenue by Rep', test: app => app.q.pivots().some(p => p.rows.includes('Rep') && p.values.includes('Revenue')) },
+      { label: 'I2 names the top rep', test: sheetCheck(({ val }) => {
+        const totals = {};
+        rows(2, 21).forEach(r => { totals[val('Sales', 'B' + r)] = (totals[val('Sales', 'B' + r)] || 0) + val('Sales', 'F' + r); });
+        const top = Object.entries(totals).sort((a, b) => b[1] - a[1])[0][0];
+        return textEq(val('Sales', 'I2'), top);
       }) },
     ],
   },

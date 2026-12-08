@@ -25,6 +25,11 @@ export const SOLUTIONS = {
     ['insert_chart', { type: 'column' }],
     ['switch_sheet', { name: 'Sales' }],
     ['enter', { cell: 'I1', text: 'West' }],
+    ['insert_pivot', { source: 'Sales!A1:F21' }],
+    ['pivot_field', { field: 'Rep' }],
+    ['pivot_field', { field: 'Revenue' }],
+    ['switch_sheet', { name: 'Sales' }],
+    ['enter', { cell: 'I2', text: 'Devon' }],
   ],
   sales: [
     ['enter', { cell: 'E2', text: '=SUM(B2:D2)' }],

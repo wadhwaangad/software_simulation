@@ -2,6 +2,7 @@ import { Evaluator, parse, shiftFormula, formatValue, isErr } from '../src/apps/
 import { HeadlessHost } from '../src/workspace.js';
 import { TASKS, evaluate } from '../src/tasks.js';
 import { SOLUTIONS } from './solutions.js';
+import { EXAMPLE } from '../src/example.js';
 
 const out = [];
 let failures = 0;
@@ -75,6 +76,25 @@ for (const task of TASKS) {
   ok(!stepErr, `${task.id}: reference solution runs through the action API`, stepErr);
   const after = evaluate(task, host.app);
   ok(after.every(Boolean), `${task.id}: reference solution passes every check`, task.checks.map((c, i) => (after[i] ? '✓ ' : '✗ ') + c.label).join(' | '));
+}
+
+// ------------------------------------------------- scripted example session
+{
+  const task = TASKS.find(t => t.id === EXAMPLE.task);
+  ok(!!task, 'example: task exists');
+  const host = new HeadlessHost(task);
+  const v = ref => { const m = /^([A-Z])(\d+)$/.exec(ref); return host.app.q.evaluator().value('Sales', Number(m[2]) - 1, m[1].charCodeAt(0) - 65); };
+  const seen = [];
+  let err = null;
+  EXAMPLE.steps.forEach((step, i) => {
+    for (const [name, args] of step.actions) { const r = host.act(name, args); if (!r.ok && !err) err = `step ${i + 1} ${name} → ${r.error}`; }
+    seen.push({ H2: v('H2'), I2: v('I2'), I4: v('I4') });
+  });
+  ok(!err, 'example: every scripted action succeeds', err);
+  ok(seen[1].H2 === 1460, 'example: H2 shows 1460 as the learner says', String(seen[1].H2));
+  ok(seen[2].I2 === 0, 'example: unlocked fill-right gives 0 in I2 (the mistake)', String(seen[2].I2));
+  ok(seen[5].I4 === 8940, 'example: East Q2 is 8940 as the learner says', String(seen[5].I4));
+  ok(evaluate(task, host.app).every(Boolean), 'example: session ends with every rubric check passed');
 }
 
 // ---------------------------------------------------- error handling rules

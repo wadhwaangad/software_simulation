@@ -157,3 +157,4 @@ dialog .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-it
   .task-head { flex-direction: column; }
   .score { text-align: left; }
 }
+.welcome .example-btn { margin-top: 14px; font-weight: 600; }
