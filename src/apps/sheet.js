@@ -34,7 +34,7 @@ export function create(task, host) {
     (s.rows || []).forEach((row, r) => row.forEach((v, c) => { if (v !== '' && v !== null && v !== undefined) cells[refName(r, c)] = String(v); }));
     if (s.headerRow !== false && s.rows?.length) s.rows[0].forEach((v, c) => { if (v !== '') fmt[refName(0, c)] = { bold: true, fill: '#e2efe7' }; });
     Object.assign(fmt, s.fmt || {});
-    return { name: s.name, cells, fmt, colW: s.colW || {} };
+    return { name: s.name, cells, fmt, colW: { ...(s.colW || {}) } };
   }
 
   // ---------------------------------------------------------------- helpers

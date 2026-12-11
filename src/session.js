@@ -40,7 +40,7 @@ export class Session {
       schema: 'digital-coach-lab/session-v3',
       session: { id: this.id, startedAt: this.startedAt, exportedAt: new Date().toISOString(), durationMs: this.elapsed() },
       settings: { endpoint: settings.endpoint, coachModel: settings.coachModel, learnerModel: settings.learnerModel, coachContext: settings.coachContext, learnerVision: settings.learnerVision, seed: settings.seed },
-      task: { id: task.id, app: task.app, title: task.title, goal: task.goal },
+      task: { id: task.id, app: task.app, kind: task.kind, title: task.title, goal: task.goal },
       rubric,
       finalState: state,
       conversation: conversation.map(c => ({ role: c.role, text: c.text, actions: c.actions, hasScreenshot: !!c.image })),
@@ -63,7 +63,7 @@ export function saveRun(record) {
 export function clearHistory() { localStorage.removeItem(HISTORY_KEY); }
 
 export function historyCSV(runs) {
-  const cols = ['at', 'taskId', 'app', 'coachModel', 'learnerModel', 'persona', 'phase', 'coachContext', 'seed', 'maxTurns', 'success', 'passed', 'total', 'turnsUsed', 'turnToSuccess', 'learnerActions', 'failedActions', 'avgCoachWords', 'avgLatencyMs', 'promptTokens', 'completionTokens', 'durationMs', 'stopReason'];
+  const cols = ['at', 'taskId', 'app', 'kind', 'coachModel', 'learnerModel', 'persona', 'phase', 'coachContext', 'seed', 'maxTurns', 'success', 'passed', 'total', 'turnsUsed', 'turnToSuccess', 'learnerActions', 'failedActions', 'avgCoachWords', 'avgLatencyMs', 'promptTokens', 'completionTokens', 'durationMs', 'stopReason'];
   const esc = v => { const s = v === undefined || v === null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   return [cols.join(','), ...runs.map(r => cols.map(c => esc(r[c])).join(','))].join('\n');
 }

@@ -458,6 +458,54 @@ const FUNCS = {
     if (i < 0) return notFound === undefined ? err('#N/A') : scalar(notFound);
     return out[i] ?? err('#N/A');
   },
+
+  // ---- text
+  TRIM: ([a]) => { const v = scalar(a); return isErr(v) ? v : text(v).replace(/ +/g, ' ').trim(); },
+  PROPER: ([a]) => { const v = scalar(a); return isErr(v) ? v : text(v).toLowerCase().replace(/(^|[^a-z])([a-z])/g, (m, p, c) => p + c.toUpperCase()); },
+  LEFT: ([a, n]) => { const v = scalar(a), k = n === undefined ? 1 : num(scalar(n)); if (isErr(v)) return v; if (isErr(k)) return k; return k < 0 ? err('#VALUE!') : text(v).slice(0, k); },
+  RIGHT: ([a, n]) => { const v = scalar(a), k = n === undefined ? 1 : num(scalar(n)); if (isErr(v)) return v; if (isErr(k)) return k; return k < 0 ? err('#VALUE!') : k === 0 ? '' : text(v).slice(-k); },
+  MID: ([a, s, n]) => { const v = scalar(a), st = num(scalar(s)), k = num(scalar(n)); if (isErr(v)) return v; if (isErr(st)) return st; if (isErr(k)) return k; return st < 1 || k < 0 ? err('#VALUE!') : text(v).substr(st - 1, k); },
+  FIND: ([f, a, s]) => { const st = s === undefined ? 1 : num(scalar(s)); const i = text(scalar(a)).indexOf(text(scalar(f)), st - 1); return i < 0 ? err('#VALUE!') : i + 1; },
+  SEARCH: ([f, a, s]) => { const st = s === undefined ? 1 : num(scalar(s)); const i = text(scalar(a)).toLowerCase().indexOf(text(scalar(f)).toLowerCase(), st - 1); return i < 0 ? err('#VALUE!') : i + 1; },
+  SUBSTITUTE: ([a, o, n]) => { const v = scalar(a); if (isErr(v)) return v; const from = text(scalar(o)); return from ? text(v).split(from).join(text(scalar(n))) : text(v); },
+  VALUE: ([a]) => { const v = scalar(a); return typeof v === 'number' ? v : num(text(v).trim()); },
+  EXACT: ([a, b]) => text(scalar(a)) === text(scalar(b)),
+  TEXTJOIN: ([d, skip, ...rest]) => { const sk = bool(skip); return flat(rest).map(({ v }) => v).filter(v => !(sk && (v === null || v === ''))).map(text).join(text(scalar(d))); },
+
+  // ---- math and statistics
+  INT: ([x]) => { const n = num(scalar(x)); return isErr(n) ? n : Math.floor(n); },
+  MOD: ([x, d]) => { const a = num(scalar(x)), b = num(scalar(d)); if (isErr(a)) return a; if (isErr(b)) return b; return b === 0 ? err('#DIV/0!') : a - b * Math.floor(a / b); },
+  ROUNDUP: ([x, d]) => { const n = num(scalar(x)), k = d === undefined ? 0 : num(scalar(d)); if (isErr(n)) return n; const f = 10 ** k; return Math.sign(n) * Math.ceil(Math.abs(n) * f - 1e-9) / f; },
+  ROUNDDOWN: ([x, d]) => { const n = num(scalar(x)), k = d === undefined ? 0 : num(scalar(d)); if (isErr(n)) return n; const f = 10 ** k; return Math.sign(n) * Math.floor(Math.abs(n) * f + 1e-9) / f; },
+  MEDIAN: a => { const n = numbers(a); if (isErr(n)) return n; if (!n.length) return err('#NUM!'); const s = [...n].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; },
+  LARGE: ([r, k]) => { const n = numbers([r]), i = num(scalar(k)); if (isErr(n)) return n; const s = [...n].sort((x, y) => y - x); return i >= 1 && i <= s.length ? s[i - 1] : err('#NUM!'); },
+  SMALL: ([r, k]) => { const n = numbers([r]), i = num(scalar(k)); if (isErr(n)) return n; const s = [...n].sort((x, y) => x - y); return i >= 1 && i <= s.length ? s[i - 1] : err('#NUM!'); },
+  RANK: ([x, r, o]) => { const v = num(scalar(x)), n = numbers([r]); if (isErr(v)) return v; if (isErr(n)) return n; if (!n.includes(v)) return err('#N/A'); const asc = o !== undefined && num(scalar(o)) !== 0; return 1 + n.filter(y => (asc ? y < v : y > v)).length; },
+  SUMPRODUCT: a => {
+    const lists = a.map(cells);
+    if (lists.some(l => l.length !== lists[0].length)) return err('#VALUE!');
+    let t = 0;
+    for (let i = 0; i < lists[0].length; i++) t += lists.reduce((p, l) => p * (typeof l[i] === 'number' ? l[i] : typeof l[i] === 'boolean' ? +l[i] : 0), 1);
+    return t;
+  },
+  MAXIFS: ([r, ...rest]) => { const s = cells(r), m = multiCrit(rest); if (isErr(m)) return m; const v = s.filter((x, i) => m[i] && typeof x === 'number'); return v.length ? Math.max(...v) : 0; },
+  MINIFS: ([r, ...rest]) => { const s = cells(r), m = multiCrit(rest); if (isErr(m)) return m; const v = s.filter((x, i) => m[i] && typeof x === 'number'); return v.length ? Math.min(...v) : 0; },
+  PMT: ([rate, nper, pv, fv, type]) => {
+    const r = num(scalar(rate)), n = num(scalar(nper)), p = num(scalar(pv)), f = fv === undefined ? 0 : num(scalar(fv)), t = type === undefined ? 0 : num(scalar(type));
+    for (const x of [r, n, p, f, t]) if (isErr(x)) return x;
+    if (n === 0) return err('#NUM!');
+    if (r === 0) return -(p + f) / n;
+    const g = (1 + r) ** n;
+    return -(r * (p * g + f)) / ((1 + r * (t ? 1 : 0)) * (g - 1));
+  },
+
+  // ---- logic and information
+  IFS: a => { if (a.length % 2) return err('#N/A'); for (let i = 0; i < a.length; i += 2) { const t = bool(a[i]); if (isErr(t)) return t; if (t) return scalar(a[i + 1]); } return err('#N/A'); },
+  ISBLANK: ([a]) => { const v = scalar(a); return v === null || v === ''; },
+  ISNUMBER: ([a]) => typeof scalar(a) === 'number',
+  ISTEXT: ([a]) => typeof scalar(a) === 'string',
+  ISERROR: ([a]) => isErr(scalar(a)),
+  ISNA: ([a]) => { const v = scalar(a); return isErr(v) && v.err === '#N/A'; },
 };
 export const FUNCTION_NAMES = Object.keys(FUNCS).sort();
 

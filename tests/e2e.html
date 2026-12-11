@@ -20,7 +20,7 @@ const saved = { s: localStorage.getItem('digitalCoachSettings.v3'), r: localStor
 localStorage.setItem('digitalCoachSettings.v3', JSON.stringify({ endpoint: 'http://localhost:9/v1', coachModel: 'mock/coach', learnerModel: 'mock/learner', coachContext: 'full', learnerVision: true, seed: 1 }));
 localStorage.removeItem('digitalCoachRuns.v3');
 
-for (const taskId of ['fl-beat', 'excel-vlookup']) {
+for (const taskId of ['fl-beat', 'excel-vlookup', 'excel-fix-lookups', 'figma-cleanup-layers', 'onshape-fix-plate', 'fl-breakdown']) {
   f.src = '../index.html?run=' + taskId + '#' + taskId;
   await new Promise(r => f.addEventListener('load', r, { once: true }));
   const w = f.contentWindow;
@@ -36,7 +36,7 @@ for (const taskId of ['fl-beat', 'excel-vlookup']) {
     let content;
     if (/role-playing a human learner/.test(sys)) {
       learnerCalls++;
-      const batch = steps.slice(cursor, cursor + 4); cursor += batch.length;
+      const batch = steps.slice(cursor, cursor + 3); cursor += batch.length;
       content = 'Sure!\n```json\n' + JSON.stringify({ thought: 'Following the coach.', actions: batch.map(([name, args]) => ({ name, args })), say: batch.length ? 'Done, what next?' : 'I think I finished.' }) + '\n```';
     } else {
       coachCalls++;
@@ -46,7 +46,7 @@ for (const taskId of ['fl-beat', 'excel-vlookup']) {
     }
     return new w.Response(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   };
-  w.document.getElementById('max-turns').value = '8';
+  w.document.getElementById('max-turns').value = '10';
   w.document.getElementById('run').click();
   for (let i = 0; i < 600 && !w.document.getElementById('stop').hidden; i++) await new Promise(r => setTimeout(r, 100));
   for (let i = 0; i < 600 && w.document.getElementById('stop').hidden === false; i++) await new Promise(r => setTimeout(r, 100));
@@ -58,6 +58,7 @@ for (const taskId of ['fl-beat', 'excel-vlookup']) {
   ok(lab.rubric.every(Boolean), `${taskId}: learner completed the task through the loop`, JSON.stringify(lab.rubric));
   ok(rec && rec.taskId === taskId && rec.success && rec.turnToSuccess >= 1, `${taskId}: run recorded in history as a success`, JSON.stringify(rec));
   ok(rec && rec.learnerActions === steps.length && rec.failedActions === 0, `${taskId}: every learner action executed`, rec && `${rec.learnerActions}/${steps.length}, failed ${rec.failedActions}`);
+  ok(rec && rec.kind === lab.TASKS.find(t => t.id === taskId).kind && w.document.getElementById('kind-badge').textContent.length > 2, `${taskId}: task type shown and recorded in the run`, rec && rec.kind);
   ok(coachCalls >= 1 && learnerCalls >= 1, `${taskId}: coach and learner were both called`, `${coachCalls}/${learnerCalls}`);
   ok(sawImage, `${taskId}: coach received a screenshot`);
   ok(sawTrace, `${taskId}: coach received the action trace (context = full)`);

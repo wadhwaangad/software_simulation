@@ -1,6 +1,6 @@
 import { Evaluator, parse, shiftFormula, formatValue, isErr } from '../src/apps/formula.js';
 import { HeadlessHost } from '../src/workspace.js';
-import { TASKS, evaluate } from '../src/tasks.js';
+import { TASKS, evaluate, KINDS } from '../src/tasks.js';
 import { SOLUTIONS } from './solutions.js';
 import { EXAMPLE } from '../src/example.js';
 
@@ -57,10 +57,39 @@ const ok = (cond, name, detail = '') => {
   let threw = false;
   try { parse('SUM(1,'); } catch { threw = true; }
   ok(threw, 'syntax errors are reported');
+
+  const more = {
+    A1: '  aLICE   smith ', A2: "erin o'neil", A3: 'Hello World', B1: '4', B2: '9', B3: '1', B4: '7',
+    C1: '=TRIM(A1)', C2: '=PROPER(TRIM(A1))', C3: '=PROPER(A2)', C4: '=LEFT(A3,5)', C5: '=RIGHT(A3,5)', C6: '=MID(A3,7,3)',
+    C7: '=FIND("World",A3)', C8: '=SUBSTITUTE(A3,"World","There")', C9: '=MEDIAN(B1:B4)', C10: '=LARGE(B1:B4,2)', C11: '=SMALL(B1:B4,1)',
+    C12: '=RANK(9,B1:B4)', C13: '=SUMPRODUCT(B1:B2,B3:B4)', C14: '=ROUND(-PMT(0.06/12,24,25000),2)', C15: '=MOD(-7,3)', C16: '=ROUNDUP(2.01,0)',
+    C17: '=IFS(B1>5,"big",B1>2,"mid",TRUE,"small")', C18: '=MAXIFS(B1:B4,B1:B4,"<8")', C19: '=TEXTJOIN("-",TRUE,B1:B4)', C20: '=ISNUMBER(B1)', C21: '=INT(-2.5)', C22: '=VALUE(" 42 ")',
+  };
+  const ev2 = new Evaluator([{ name: 'S', cells: more }]);
+  const w = ref => { const m = /^([A-Z])(\d+)$/.exec(ref); return ev2.value('S', Number(m[2]) - 1, m[1].charCodeAt(0) - 65); };
+  ok(w('C1') === 'aLICE smith', 'TRIM collapses inner spaces', w('C1'));
+  ok(w('C2') === 'Alice Smith', 'PROPER(TRIM())', w('C2'));
+  ok(w('C3') === "Erin O'Neil", 'PROPER capitalizes after an apostrophe', w('C3'));
+  ok(w('C4') === 'Hello' && w('C5') === 'World' && w('C6') === 'Wor', 'LEFT / RIGHT / MID');
+  ok(w('C7') === 7 && w('C8') === 'Hello There', 'FIND / SUBSTITUTE');
+  ok(w('C9') === 5.5 && w('C10') === 7 && w('C11') === 1 && w('C12') === 1, 'MEDIAN / LARGE / SMALL / RANK');
+  ok(w('C13') === 4 * 1 + 9 * 7, 'SUMPRODUCT', String(w('C13')));
+  ok(w('C14') === 1108.02, 'PMT matches Excel', String(w('C14')));
+  ok(w('C15') === 2 && w('C16') === 3 && w('C21') === -3, 'MOD / ROUNDUP / INT follow Excel signs');
+  ok(w('C17') === 'mid' && w('C18') === 7, 'IFS / MAXIFS');
+  ok(w('C19') === '4-9-1-7' && w('C20') === true && w('C22') === 42, 'TEXTJOIN / ISNUMBER / VALUE');
 }
 
 // ------------------------------------------------------------------ tasks
+ok(new Set(TASKS.map(t => t.id)).size === TASKS.length, 'task ids are unique');
+ok(TASKS.every(t => KINDS[t.kind]), 'every task has a known type', TASKS.filter(t => !KINDS[t.kind]).map(t => t.id).join(', '));
+ok(Object.keys(KINDS).every(k => TASKS.some(t => t.kind === k)), 'every task type has tasks');
+for (const app of ['Excel', 'Figma', 'Onshape', 'FL Studio']) {
+  const kinds = new Set(TASKS.filter(t => t.app === app).map(t => t.kind));
+  ok(kinds.size >= 3, `${app} offers at least three task types`, [...kinds].join(', '));
+}
 for (const task of TASKS) {
+  const pristine = JSON.stringify(task.setup);
   const host = new HeadlessHost(task);
   const initial = evaluate(task, host.app);
   ok(initial.every(x => !x), `${task.id}: nothing passes before any work`, JSON.stringify(initial));
@@ -75,7 +104,61 @@ for (const task of TASKS) {
   }
   ok(!stepErr, `${task.id}: reference solution runs through the action API`, stepErr);
   const after = evaluate(task, host.app);
+  ok(JSON.stringify(task.setup) === pristine, `${task.id}: working in the app leaves the task's starting file untouched`);
   ok(after.every(Boolean), `${task.id}: reference solution passes every check`, task.checks.map((c, i) => (after[i] ? '✓ ' : '✗ ') + c.label).join(' | '));
+}
+
+// ------------------------------------------- rubrics judge results, not paths
+// Each case runs a plausible attempt and states exactly which checks it should
+// pass: common mistakes must fail the right check, and other valid ways of
+// doing the task must pass.
+{
+  const cases = [
+    ['excel-fix-commission', 'unlocked rate reference still fails', [
+      ['enter', { cell: 'C2', text: '=B2*G1' }], ['fill_down', { range: 'C2:C7' }], ['enter', { cell: 'B9', text: '=SUM(B2:B7)' }],
+      ['enter', { cell: 'D2', text: '=B2/$B$9' }], ['fill_down', { range: 'D2:D7' }]], [false, true, true, false]],
+    ['excel-fix-lookups', 'XLOOKUP is an equally valid repair', [
+      ['enter', { cell: 'C2', text: '=XLOOKUP(A2,Catalog!$A$2:$A$9,Catalog!$B$2:$B$9)' }], ['enter', { cell: 'D2', text: '=XLOOKUP(A2,Catalog!$A$2:$A$9,Catalog!$C$2:$C$9)' }],
+      ['fill_down', { range: 'C2:D9' }], ['enter', { cell: 'E10', text: '=SUM(E2:E9)' }]], [true, true, true, true]],
+    ['excel-clean-contacts', 'typed-in values are not formulas', [
+      ...['Alice Smith', 'Bob Jones', 'Carla Diaz', 'Dev Patel', 'Erin O\'Neil', 'Frank Li', 'Grace Kim', 'Hiro Tanaka'].map((n, i) => ['enter', { cell: 'D' + (i + 2), text: n }]),
+      ['enter', { cell: 'I1', text: '4' }]], [true, false, false, false, false]],
+    ['excel-analyze-staff', 'typed answers do not count', [['enter', { cell: 'H2', text: '100500' }], ['enter', { cell: 'H5', text: '=MEDIAN(C2:C13)' }]], [false, false, false, true, false]],
+    ['excel-present-report', 'averaging the monthly margins is wrong', [
+      ['enter', { cell: 'D2', text: '=B2-C2' }], ['enter', { cell: 'E2', text: '=D2/B2' }], ['fill_down', { range: 'D2:E13' }],
+      ['enter', { cell: 'B14', text: '=SUM(B2:B13)' }], ['fill_right', { range: 'B14:D14' }], ['enter', { cell: 'E14', text: '=AVERAGE(E2:E13)' }]], [true, false, false, false, false, false]],
+    ['excel-modify-tracker', 'sorting only the Region column scrambles the rows', [
+      ['enter', { cell: 'E2', text: '=VLOOKUP(A2,April!$A$2:$B$6,2,FALSE)' }], ['fill_down', { range: 'E2:E6' }],
+      ['enter', { cell: 'F2', text: '=SUM(B2:E2)' }], ['fill_down', { range: 'F2:F6' }], ['sort', { range: 'A2:A6', by: 'A', order: 'desc' }]], [true, true, false, false]],
+    ['figma-fix-buttons', 'auto layout is an equally valid fix', [
+      ['select', { layers: ['Save', 'Share', 'Export'] }], ['set_props', { w: 120, h: 40 }], ['set_fill', { color: '#0d99ff' }],
+      ['auto_layout', { direction: 'horizontal', gap: 16, padding: 0 }]], [true, true, true, true]],
+    ['figma-fix-header', 'resizing without constraints breaks the layout', [['select', { layers: ['Header'] }], ['resize_frame', { w: 800 }]], [false, false, false]],
+    ['figma-dark-mode', 'recoloring the original instead of a copy', [['select', { layers: ['Light'] }], ['set_fill', { color: '#111111' }], ['set_props', { name: 'Dark' }]], [true, true, false, false]],
+    ['onshape-fix-plate', 'a 10 mm blind cut goes through but is not Through all', [
+      ['edit_sketch', { sketch: 'Sketch 1' }], ['dimension', { entity: 1, field: 'x', value: -40 }], ['dimension', { entity: 1, field: 'y', value: -25 }], ['finish_sketch', {}],
+      ['delete_feature', { feature: 'Extrude 2' }], ['extrude', { sketch: 'Sketch 2', operation: 'remove', depth: 10 }]], [true, true, false]],
+    ['onshape-modify-bracket', 'widening without re-centering', [['edit_sketch', { sketch: 'Sketch 1' }], ['dimension', { entity: 1, field: 'width', value: 90 }], ['finish_sketch', {}]], [false, false, false]],
+    ['onshape-plate', 'patterned corner holes count the same', [
+      ['start_sketch', { plane: 'Top' }], ['sketch_rect', { from: [-50, -30], to: [50, 30] }], ['finish_sketch', {}], ['extrude', { depth: 8 }],
+      ['start_sketch', { plane: 'Top' }], ['sketch_circle', { center: [0, 0], diameter: 30 }], ['finish_sketch', {}], ['extrude', { operation: 'remove', end: 'through_all' }],
+      ['start_sketch', { plane: 'Top' }], ['sketch_circle', { center: [40, 20], diameter: 6 }], ['sketch_circle', { center: [-40, -20], diameter: 6 }], ['finish_sketch', {}],
+      ['extrude', { operation: 'remove', end: 'through_all' }], ['start_sketch', { plane: 'Top' }], ['sketch_circle', { center: [-40, 20], diameter: 6 }], ['sketch_circle', { center: [40, -20], diameter: 6 }],
+      ['finish_sketch', {}], ['extrude', { operation: 'remove', end: 'through_all' }]], [true, true, true, true]],
+    ['fl-chords', 'chords in the wrong order', [['add_channel', { instrument: 'Piano' }],
+      ...[[1, ['C4', 'E4', 'G4']], [5, ['F3', 'A3', 'C4']], [9, ['A3', 'C4', 'E4']], [13, ['G3', 'B3', 'D4']]].flatMap(([s, ns]) => ns.map(p => ['add_note', { channel: 'Piano', pitch: p, start: s, length: 4 }]))], [true, false, true, false]],
+    ['fl-fix-bassline', 'moving a correct note too', [['edit_note', { channel: 'Bass synth', pitch: 'E2', start: 7, new_pitch: 'F2' }], ['edit_note', { channel: 'Bass synth', pitch: 'A2', start: 15, new_pitch: 'A#2' }], ['edit_note', { channel: 'Bass synth', pitch: 'G2', start: 13, new_pitch: 'G#2' }]], [true, true, false]],
+    ['fl-breakdown', 'deleting all drums is not a breakdown', [...[1, 2, 3, 4, 5, 6, 7, 8].map(bar => ['delete_clip', { track: 1, bar }])], [false, false, false]],
+    ['fl-fix-mix', 'muting a channel to stop clipping', [['set_insert_volume', { insert: 'Master', db: 0 }], ...[1, 2, 4, 5].map(i => ['set_insert_volume', { insert: i, level: 0 }])], [false, false, false]],
+  ];
+  for (const [id, name, steps, expected] of cases) {
+    const task = TASKS.find(t => t.id === id);
+    const host = new HeadlessHost(task);
+    let stepErr = null;
+    for (const [a, args] of steps) { const r = host.act(a, args); if (!r.ok && !stepErr) stepErr = `${a} → ${r.error}`; }
+    const got = evaluate(task, host.app);
+    ok(!stepErr && got.every((g, i) => g === expected[i]), `${id}: ${name}`, stepErr || task.checks.map((c, i) => `${got[i] ? '✓' : '✗'}${got[i] === expected[i] ? '' : '(!)'} ${c.label}`).join(' | '));
+  }
 }
 
 // ------------------------------------------------- scripted example session

@@ -47,7 +47,8 @@ export function create(task, host) {
   const idOf = name => state.channels.find(c => c.name === name)?.id;
   const byId = obj => Object.fromEntries(Object.entries(obj || {}).map(([k, v]) => [idOf(k) ?? k, JSON.parse(JSON.stringify(v))]));
   state.patterns = (setup.patterns || [{ name: 'Pattern 1' }]).map((p, i) => ({ id: i + 1, name: p.name || 'Pattern ' + (i + 1), steps: byId(p.steps), notes: byId(p.notes) }));
-  for (const ins of setup.inserts || []) Object.assign(state.inserts[ins.index], ins);
+  // Deep-copied so a session never mutates the task's starting file.
+  for (const { index, ...ins } of setup.inserts || []) Object.assign(state.inserts[index], JSON.parse(JSON.stringify(ins)));
   const ui = { playing: false, startTime: 0, drag: null, hoverNote: null };
   let audio = null;
 

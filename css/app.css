@@ -43,6 +43,12 @@ select, input[type=number], input:not([type]), input[type=password], textarea {
 .badge.Figma { background: #f1e8ff; color: #7a3fe0; }
 .badge.Onshape { background: #e3eefc; color: #1f5fbf; }
 .badge.FL { background: #fff1dc; color: #a2620b; }
+.badge.kind { background: #fff; color: #56606c; border: 1px solid var(--line); padding: 2px 8px; margin-left: 4px; cursor: help; }
+.badge.kind.fix { color: #b3261e; border-color: #f1c7c2; }
+.badge.kind.modify { color: #1f5fbf; border-color: #c4d8f3; }
+.badge.kind.analyze { color: #7a3fe0; border-color: #dccbf6; }
+.badge.kind.cleanup { color: #a2620b; border-color: #f0d6ad; }
+.badge.kind.present { color: #217346; border-color: #bfdccb; }
 h1 { font-size: 22px; margin: 6px 0 4px; letter-spacing: -.3px; }
 #task-goal { margin: 0; color: #46505d; max-width: 900px; }
 .score { min-width: 120px; text-align: right; }

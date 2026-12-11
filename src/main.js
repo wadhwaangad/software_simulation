@@ -2,7 +2,7 @@
 // simulated-learner evaluation runs, telemetry panels and export.
 
 import { Workspace } from './workspace.js';
-import { TASKS, evaluate, APP_ORDER } from './tasks.js';
+import { TASKS, evaluate, APP_ORDER, KINDS } from './tasks.js';
 import { coachTurn } from './coach.js';
 import { learnerTurn, OPENERS, PERSONAS } from './learner.js';
 import { EXAMPLE } from './example.js';
@@ -52,7 +52,7 @@ function buildPicker() {
   const groups = {};
   for (const name of APP_ORDER) { groups[name] = el('optgroup'); groups[name].label = name; sel.append(groups[name]); }
   for (const t of TASKS) {
-    const o = el('option', null, t.title);
+    const o = el('option', null, `${t.title} · ${KINDS[t.kind].label}`);
     o.value = t.id;
     groups[t.group || t.app].append(o);
   }
@@ -68,6 +68,10 @@ function loadTask(id) {
   const badge = $('#app-badge');
   badge.textContent = task.app;
   badge.className = 'badge ' + task.app.split(' ')[0];
+  const kind = $('#kind-badge');
+  kind.textContent = KINDS[task.kind].label;
+  kind.title = KINDS[task.kind].blurb;
+  kind.className = 'badge kind ' + task.kind;
   rubric = [];
   ws.load(task);
   conversation = [];
@@ -297,7 +301,7 @@ function finishRecord(t0) {
   const passed = rubric.filter(Boolean).length;
   const avg = a => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : 0);
   const record = {
-    at: new Date().toISOString(), taskId: task.id, title: task.title, app: task.app,
+    at: new Date().toISOString(), taskId: task.id, title: task.title, app: task.app, kind: task.kind,
     coachModel: settings.coachModel, learnerModel: settings.learnerModel || settings.coachModel,
     persona: run.persona, phase: run.phase, coachContext: settings.coachContext, seed: settings.seed, maxTurns: run.maxTurns,
     success: passed === task.checks.length, passed, total: task.checks.length,
@@ -314,7 +318,7 @@ async function startRuns() {
   if (run || busy || demo) return;
   if (!ensureKey()) return;
   const scope = $('#scope').value;
-  const list = scope === 'task' ? [task] : scope === 'app' ? TASKS.filter(t => t.app === task.app) : TASKS;
+  const list = scope === 'task' ? [task] : scope === 'app' ? TASKS.filter(t => t.app === task.app) : scope === 'kind' ? TASKS.filter(t => t.kind === task.kind) : TASKS;
   const controller = new AbortController();
   const records = [];
   $('#run').disabled = true;
@@ -501,11 +505,23 @@ function renderHistory() {
     by[k] ||= { n: 0, ok: 0, checks: 0, total: 0 };
     by[k].n++; by[k].ok += r.success ? 1 : 0; by[k].checks += r.passed; by[k].total += r.total;
   }
-  $('#history-summary').replaceChildren(...Object.entries(by).map(([k, v]) => {
+  // per task type (older records predate the field; look it up by task id)
+  const byKind = {};
+  for (const r of runs) {
+    const k = r.kind || TASKS.find(t => t.id === r.taskId)?.kind;
+    if (!KINDS[k]) continue;
+    byKind[k] ||= { n: 0, ok: 0, checks: 0, total: 0 };
+    byKind[k].n++; byKind[k].ok += r.success ? 1 : 0; byKind[k].checks += r.passed; byKind[k].total += r.total;
+  }
+  const metric = (label, v) => {
     const d = el('div', 'metric');
-    d.append(el('b', null, `${Math.round(v.ok / v.n * 100)}% · ${Math.round(v.checks / v.total * 100)}%`), el('small', null, `${k} — tasks completed · checks passed (${v.n} runs)`));
+    d.append(el('b', null, `${Math.round(v.ok / v.n * 100)}% · ${Math.round(v.checks / v.total * 100)}%`), el('small', null, `${label} — tasks completed · checks passed (${v.n} runs)`));
     return d;
-  }));
+  };
+  $('#history-summary').replaceChildren(
+    ...Object.entries(by).map(([k, v]) => metric(k, v)),
+    ...(Object.keys(byKind).length > 1 ? Object.keys(KINDS).filter(k => byKind[k]).map(k => metric(KINDS[k].label + ' tasks', byKind[k])) : []),
+  );
 }
 session.onEvent(e => {
   if (e.type === '__snapshot') { renderReplay(false); return; }

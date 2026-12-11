@@ -2,7 +2,22 @@
 
 Digital Coach Lab is a browser testbed for AI coaches that guide people through desktop software. A learner works in a simulated application window. A vision model acting as the coach sees a screenshot of that window with every message and helps the learner finish a real task. Every task has a rubric that is checked live against the application's actual state.
 
-The task catalog follows the Figma, Onshape, FL Studio and Excel examples in Appendix C of [DigitalCoach](https://arxiv.org/abs/2606.31980), plus four spreadsheet practice tasks.
+The catalog has 43 tasks across four apps. The first tasks for each app follow the Figma, Onshape, FL Studio and Excel examples in Appendix C of [DigitalCoach](https://arxiv.org/abs/2606.31980). The others cover more kinds of work, and many of them start from an existing file instead of a blank one.
+
+## Task types
+
+Every task has a type. The type is shown next to the app badge, and you can run an evaluation across every task of one type.
+
+| Type | What the learner does | Excel | Figma | Onshape | FL Studio |
+| --- | --- | --- | --- | --- | --- |
+| **Build** | Create something new from a specification | 5 | 6 | 6 | 4 |
+| **Modify** | Change existing work to meet a new requirement | 1 | 2 | 1 | 3 |
+| **Fix** | Find and repair the mistakes in a broken file | 2 | 2 | 1 | 3 |
+| **Analyze** | Work out answers from the data | 4 | | | |
+| **Clean up** | Tidy and organize messy input | 1 | 1 | | |
+| **Present** | Format and chart results for an audience | 1 | | | |
+
+Fix tasks test diagnosis: the coach has to work out from the screenshot what is wrong, for example a rate reference that was filled down without `$`, holes that stop short of the bottom face, or two notes outside the key. Modify tasks test whether the coach keeps the existing work intact, for example by editing a sketch's dimensions instead of remodelling the part.
 
 ## Example session
 
@@ -14,10 +29,10 @@ Each app is a working, canvas-rendered model of the real tool, so what the coach
 
 | App | What works | Tasks |
 | --- | --- | --- |
-| **Excel** | Formula engine (≈40 functions incl. SUMIFS, VLOOKUP, INDEX/MATCH, XLOOKUP), cross-sheet references, `$` absolute refs, fill handle, copy/paste with reference shifting, point-mode formula entry, number formats, sort, PivotTables, charts | SUMIFS Revenue Analysis, VLOOKUP Price Lookup, Pivot Table & Charts (two pivot views answering two questions), 4 practice tasks |
-| **Figma** | Layers, frames, shapes, text, pen-tool paths with curves, groups, align, auto layout, constraints and resizing, components and variants, image fills, prototype interactions with a Smart Animate preview | Community Poster, Potion Bottle, Loading Animation, Responsive Card, Flower Vase |
-| **Onshape** | Sketches on Top/Front/Right planes (lines, rectangles, circles, slots, arc slots, dimensions), extrude (new/add/remove, blind/symmetric/through all), revolve, circular pattern, feature tree; exact ray-cast solid rendering | Saddle Bracket, Geneva Cam, Hub |
-| **FL Studio** | Channel rack step sequencer, browser, piano roll (pitch, length, velocity), playlist arrangement, mixer routing, effects and faders, real WebAudio playback | Beat, Melody, Song Track, Mixer |
+| **Excel** | Formula engine (≈70 functions incl. SUMIFS, VLOOKUP, INDEX/MATCH, XLOOKUP, TRIM/PROPER and other text functions, MEDIAN, RANK, SUMPRODUCT, PMT, IFS), cross-sheet references, `$` absolute refs, fill handle, copy/paste with reference shifting, point-mode formula entry, number formats, sort, PivotTables, charts | SUMIFS Revenue Analysis, VLOOKUP Price Lookup, Pivot Table & Charts, Fix the Commission Report, Repair Broken Lookups, Clean Up a Contact List, Answer Questions About Staff Data, Prepare a Report for Leadership, Loan Repayment Schedule, Add a Month to the Sales Tracker, 4 practice tasks |
+| **Figma** | Layers, frames, shapes, text, pen-tool paths with curves, groups, align, auto layout, constraints and resizing, components and variants, image fills, prototype interactions with a Smart Animate preview | Community Poster, Potion Bottle, Loading Animation, Responsive Card, Flower Vase, Fix Inconsistent Buttons, Fix a Header That Breaks When Resized, Make a Dark-Mode Variant, Organize a Messy Layers Panel, Mobile Login Screen, Click-Through Onboarding Prototype |
+| **Onshape** | Sketches on Top/Front/Right planes and offset planes (lines, rectangles, circles, slots, arc slots, dimensions), editing existing sketches, extrude (new/add/remove, blind/symmetric/through all), revolve, circular pattern, feature tree; exact ray-cast solid rendering | Saddle Bracket, Geneva Cam, Hub, Mounting Plate, Stepped Shaft, Control Knob, Apply a Design Change, Fix a Faulty Cover Plate |
+| **FL Studio** | Channel rack step sequencer, browser, piano roll (pitch, length, velocity), playlist arrangement, mixer routing, effects and faders, tempo, real WebAudio playback | Beat, Melody, Song Track, Mixer, Fix an Off-Beat Groove, Find the Wrong Notes, Transpose and Re-Tempo a Hook, Chord Progression, Stop the Mix Clipping, Add a Breakdown and a Fill |
 
 Rubrics only look at results: computed cell values and the formulas behind them, the layer tree and geometry, the notes, clips and routing, and the solid's volume sampled from the CAD model. They don't check which buttons were clicked, so any valid way of finishing a task passes.
 
@@ -42,8 +57,8 @@ Every change to an app goes through one action API, for example `enter {cell, te
   - the turn when each milestone was reached
   - learner actions and how many failed
   - coach words per turn, latency, and tokens
-- **Scope:** run one task, every task for one app, or the whole suite.
-- **Telemetry:** an event log, replay of snapshots taken at each turn and milestone, run history with a per-model summary, CSV export, session JSON export, and WebM recording of the window.
+- **Scope:** run one task, every task for one app, every task of one type, or the whole suite.
+- **Telemetry:** an event log, replay of snapshots taken at each turn and milestone, run history with a summary per model and per task type, CSV export, session JSON export, and WebM recording of the window.
 
 API keys are never written to storage unless you choose "remember for this tab". They are never included in exports or run history.
 
@@ -65,9 +80,11 @@ Start the server, then open these pages in a browser. You can also run them head
 
 - `/tests/` checks the formula engine. It also checks every task:
   - no rubric item passes on the starting file;
-  - the reference solution in `tests/solutions.js`, run only through the action API, passes every item.
+  - the reference solution in `tests/solutions.js`, run only through the action API, passes every item;
+  - working in the app never changes the task's starting file;
+  - common mistakes fail the right check, and alternative valid approaches pass (for example XLOOKUP instead of VLOOKUP, or auto layout instead of manual spacing).
 - `/tests/smoke.html` loads every task in the real page and fuzzes it with random clicks, drags, scrolls and keys, failing on any uncaught error.
-- `/tests/e2e.html` runs the full **Run evaluation** loop with the model API mocked. The learner replays the reference solution. The test checks completion, telemetry, snapshots and run history, and restores your saved settings and history afterwards.
+- `/tests/e2e.html` runs the full **Run evaluation** loop with the model API mocked, on six tasks across all four apps and several task types. The learner replays the reference solution. The test checks completion, telemetry, snapshots and run history, and restores your saved settings and history afterwards.
 
 ## Code map
 
@@ -77,7 +94,7 @@ src/main.js               page controller: tasks, rubric, chat, evaluation runs,
 src/workspace.js          canvas host: input routing, action dispatch, undo/redo, edit buffer, menus, screenshots; HeadlessHost for tests
 src/ui/kit.js             immediate-mode canvas painter with hit regions and widgets
 src/apps/                 sheet.js (+ formula.js), design.js, cad.js, daw.js — one module per simulated app
-src/tasks.js              task catalog: setups and state-based rubric checks
+src/tasks.js              task catalog: task types, setups (blank or prebuilt files) and state-based rubric checks
 src/coach.js              coach prompt and turn
 src/learner.js            simulated learner personas, prompt and action parsing
 src/llm.js                OpenAI-compatible client
