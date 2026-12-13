@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Digital Coach Lab benchmark</title>
+  <style>body { margin: 0 } canvas { display: block; width: min(100vw, 1200px); height: auto }</style>
+</head>
+<body>
+  <div inert><canvas id="workspace" aria-label="Benchmark application window"></canvas></div>
+  <script type="module">
+    import { runBenchmarkEpisode } from '../src/benchmark.js';
+    window.runBenchmarkEpisode = runBenchmarkEpisode;
+  </script>
+</body>
+</html>

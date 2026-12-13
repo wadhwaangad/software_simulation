@@ -1,1 +1,17 @@
-{"name":"digital-coach-lab","version":"0.1.0","private":true,"type":"module","scripts":{"start":"node server.mjs"}}
+{
+  "name": "digital-coach-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "benchmark": "node benchmark/cli.mjs",
+    "benchmark:install-browser": "playwright-core install chromium --only-shell"
+  },
+  "dependencies": {
+    "playwright-core": "1.62.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

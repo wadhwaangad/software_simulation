@@ -5,6 +5,15 @@
 import { Painter, FONT, W, H } from './ui/kit.js';
 import { createApp } from './apps/index.js';
 
+function restoreState(app, snapshot) {
+  const restored = JSON.parse(snapshot);
+  // App actions and query helpers retain the original state object.
+  for (const key of Object.keys(app.state)) {
+    if (!Object.hasOwn(restored, key)) delete app.state[key];
+  }
+  Object.assign(app.state, restored);
+  app.afterRestore?.();
+}
 
 export class Workspace {
   constructor(canvas, { onAction, onChange } = {}) {
@@ -76,8 +85,7 @@ export class Workspace {
       this.onChange();
       return { ok: true, result };
     } catch (err) {
-      this.app.state = JSON.parse(before);
-      this.app.afterRestore?.();
+      restoreState(this.app, before);
       const error = err?.message || String(err);
       this.onAction({ name, args, source, ok: false, error });
       if (source === 'ui') this.toast(error);
@@ -90,8 +98,7 @@ export class Workspace {
     const prev = this.undoStack.pop();
     if (!prev) return this.toast('Nothing to undo');
     this.redoStack.push(JSON.stringify(this.app.state));
-    this.app.state = JSON.parse(prev);
-    this.app.afterRestore?.();
+    restoreState(this.app, prev);
     this.onAction({ name: 'undo', args: {}, source: 'ui', ok: true });
     this.invalidate();
     this.onChange();
@@ -101,8 +108,7 @@ export class Workspace {
     const next = this.redoStack.pop();
     if (!next) return this.toast('Nothing to redo');
     this.undoStack.push(JSON.stringify(this.app.state));
-    this.app.state = JSON.parse(next);
-    this.app.afterRestore?.();
+    restoreState(this.app, next);
     this.onAction({ name: 'redo', args: {}, source: 'ui', ok: true });
     this.invalidate();
     this.onChange();
@@ -361,8 +367,7 @@ export class HeadlessHost {
       this.log.push({ name, args, source, ok: true });
       return { ok: true, result };
     } catch (err) {
-      this.app.state = JSON.parse(before);
-      this.app.afterRestore?.();
+      restoreState(this.app, before);
       this.log.push({ name, args, source, ok: false, error: err.message });
       return { ok: false, error: err.message };
     }

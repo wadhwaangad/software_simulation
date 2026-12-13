@@ -1,5 +1,6 @@
 import { Evaluator, parse, shiftFormula, formatValue, isErr } from '../src/apps/formula.js';
-import { HeadlessHost } from '../src/workspace.js';
+import { HeadlessHost, Workspace } from '../src/workspace.js';
+import { Session } from '../src/session.js';
 import { TASKS, evaluate, KINDS } from '../src/tasks.js';
 import { SOLUTIONS } from './solutions.js';
 import { EXAMPLE } from '../src/example.js';
@@ -91,7 +92,7 @@ for (const app of ['Excel', 'Figma', 'Onshape', 'FL Studio']) {
 for (const task of TASKS) {
   const pristine = JSON.stringify(task.setup);
   const host = new HeadlessHost(task);
-  const initial = evaluate(task, host.app);
+  const initial = evaluate(task, host.app, { strict: true });
   ok(initial.every(x => !x), `${task.id}: nothing passes before any work`, JSON.stringify(initial));
   ok(typeof host.app.describe() === 'string' && host.app.describe().length > 20, `${task.id}: describe() returns a screen summary`);
   const steps = SOLUTIONS[task.id];
@@ -103,7 +104,7 @@ for (const task of TASKS) {
     if (!r.ok) { stepErr = `${name} ${JSON.stringify(args)} → ${r.error}`; break; }
   }
   ok(!stepErr, `${task.id}: reference solution runs through the action API`, stepErr);
-  const after = evaluate(task, host.app);
+  const after = evaluate(task, host.app, { strict: true });
   ok(JSON.stringify(task.setup) === pristine, `${task.id}: working in the app leaves the task's starting file untouched`);
   ok(after.every(Boolean), `${task.id}: reference solution passes every check`, task.checks.map((c, i) => (after[i] ? '✓ ' : '✗ ') + c.label).join(' | '));
 }
@@ -113,7 +114,26 @@ for (const task of TASKS) {
 // pass: common mistakes must fail the right check, and other valid ways of
 // doing the task must pass.
 {
+  const chartFromRange = pairs => [
+    ...pairs.flatMap(([region, amount], i) => [
+      ['enter', { cell: 'K' + (i + 1), text: region }],
+      ['enter', { cell: 'L' + (i + 1), text: String(amount) }],
+    ]),
+    ['insert_chart', { type: 'bar', range: 'K1:L' + pairs.length }],
+  ];
   const cases = [
+    ['excel-pivot', 'correct region labels with incorrect amounts fail the chart check', [
+      ...SOLUTIONS['excel-pivot'].filter(([name]) => name !== 'insert_chart'),
+      ...chartFromRange([['North', 6000], ['South', 0], ['East', 0], ['West', 0]])], [true, false, true, true, true]],
+    ['excel-pivot', 'a correctly ordered label/value pairing works in any region order', [
+      ...chartFromRange([['West', 15840], ['East', 12060], ['North', 10640], ['South', 12560]])], [false, true, false, false, false]],
+    ['excel-pivot', 'a chart based on edited sales is checked against the original assignment', [
+      ['enter', { cell: 'F2', text: '1' }], ...SOLUTIONS['excel-pivot']], [true, false, true, true, true]],
+    ['fl-beat', 'claps on beats one and three miss the backbeat', [
+      ...SOLUTIONS['fl-beat'], ['toggle_step', { channel: 'Clap', steps: [5, 13, 1, 9] }]], [false, true, true]],
+    ['fl-beat', 'clap and snare can share the backbeat and add fills', [
+      ...SOLUTIONS['fl-beat'], ['toggle_step', { channel: 'Clap', steps: [13, 16] }],
+      ['toggle_step', { channel: 'Snare', step: 13 }]], [true, true, true]],
     ['excel-fix-commission', 'unlocked rate reference still fails', [
       ['enter', { cell: 'C2', text: '=B2*G1' }], ['fill_down', { range: 'C2:C7' }], ['enter', { cell: 'B9', text: '=SUM(B2:B7)' }],
       ['enter', { cell: 'D2', text: '=B2/$B$9' }], ['fill_down', { range: 'D2:D7' }]], [false, true, true, false]],
@@ -156,7 +176,7 @@ for (const task of TASKS) {
     const host = new HeadlessHost(task);
     let stepErr = null;
     for (const [a, args] of steps) { const r = host.act(a, args); if (!r.ok && !stepErr) stepErr = `${a} → ${r.error}`; }
-    const got = evaluate(task, host.app);
+    const got = evaluate(task, host.app, { strict: true });
     ok(!stepErr && got.every((g, i) => g === expected[i]), `${id}: ${name}`, stepErr || task.checks.map((c, i) => `${got[i] ? '✓' : '✗'}${got[i] === expected[i] ? '' : '(!)'} ${c.label}`).join(' | '));
   }
 }
@@ -197,6 +217,39 @@ for (const task of TASKS) {
   const m = new HeadlessHost(TASKS.find(t => t.id === 'fl-beat'));
   const nope = m.act('toggle_step', { channel: 'Bass synth', step: 1 });
   ok(!nope.ok && /Channel rack/.test(nope.error), 'FL: unknown channel names the available channels', nope.error);
+}
+
+{
+  const task = TASKS.find(t => t.id === 'fl-beat');
+  const clean = new HeadlessHost(task);
+  for (const [name, args] of SOLUTIONS[task.id]) clean.act(name, args);
+  const expected = JSON.stringify(clean.app.state);
+  const workspace = new Workspace(document.createElement('canvas'));
+  workspace.load(task);
+  for (const [label, host] of [['workspace', workspace], ['headless', new HeadlessHost(task)]]) {
+    const first = JSON.stringify(host.app.state);
+    const bad = host.act('toggle_step', { channel: 'Kick', steps: [16, 17] });
+    ok(!bad.ok && JSON.stringify(host.app.state) === first, label + ': partly applied action rolls back');
+    for (const [name, args] of SOLUTIONS[task.id]) host.act(name, args);
+    const rubric = evaluate(task, host.app, { strict: true });
+    const exported = new Session().export({ task, settings: {}, rubric, state: host.app.state, conversation: [], runs: [] });
+    ok(rubric.every(Boolean) && JSON.stringify(exported.finalState) === expected, label + ': grading and export agree after a failed action and recovery');
+  }
+  workspace.undo();
+  ok(!evaluate(task, workspace.app, { strict: true })[2] && workspace.app.state.clips.length === 3, 'undo restores the last arrangement and its grade');
+  workspace.redo();
+  ok(evaluate(task, workspace.app, { strict: true }).every(Boolean) && JSON.stringify(workspace.app.state) === expected, 'redo restores the solved arrangement');
+  workspace.undo();
+  const placed = workspace.act('place_clip', { track: 1, bar: 4, pattern: 'Pattern 1' });
+  ok(placed.ok && JSON.stringify(workspace.app.state) === expected, 'new actions after undo use the restored arrangement');
+}
+
+{
+  const broken = { id: 'broken-check', checks: [{ label: 'bad check', test() { throw new Error('missing fixture'); } }] };
+  let message = '';
+  try { evaluate(broken, {}, { strict: true }); } catch (error) { message = error.message; }
+  ok(message.includes('broken-check') && message.includes('bad check') && message.includes('missing fixture'), 'strict grading identifies the failed check and cause');
+  ok(evaluate(broken, {})[0] === false, 'interactive grading can continue after a grader error');
 }
 
 const el = document.getElementById('out');

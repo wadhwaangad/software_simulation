@@ -209,11 +209,22 @@ export const TASKS = [
     },
     checks: [
       { label: 'PivotTable totals Revenue by Region', test: app => app.q.pivots().some(p => p.rows.includes('Region') && p.values.includes('Revenue')) },
-      { label: 'A column or bar chart shows the regional totals', test: app => app.q.charts().some(ch => {
-        if (!['column', 'bar'].includes(ch.type)) return false;
-        const s = app.q.chartSeries(ch);
-        return s && ['North', 'South', 'East', 'West'].every(r => s.categories.includes(r)) && s.series.some(x => x.values.some(v => v > 5000));
-      }) },
+      { label: 'A column or bar chart shows the regional totals', test: (app, setup) => {
+        const source = setup.sheets.find(s => s.name === 'Sales');
+        const [headers, ...sales] = source.rows;
+        const regionCol = headers.indexOf('Region'), revenueCol = headers.indexOf('Revenue');
+        const totals = new Map();
+        for (const row of sales) {
+          const region = row[regionCol];
+          totals.set(region, (totals.get(region) || 0) + row[revenueCol]);
+        }
+        return app.q.charts().some(ch => {
+          if (!['column', 'bar'].includes(ch.type)) return false;
+          const data = app.q.chartSeries(ch);
+          if (!data || data.categories.length !== totals.size || new Set(data.categories).size !== totals.size) return false;
+          return data.series.some(series => data.categories.every((region, i) => near(series.values[i], totals.get(region))));
+        });
+      } },
       { label: 'I1 names the top region', test: sheetCheck(({ val }) => {
         const totals = {};
         rows(2, 21).forEach(r => { totals[val('Sales', 'A' + r)] = (totals[val('Sales', 'A' + r)] || 0) + val('Sales', 'F' + r); });
@@ -980,7 +991,12 @@ export const TASKS = [
     goal: 'Program a drum beat in the Channel rack (at least four kicks, a clap or snare backbeat, and four or more hi-hats), add a Bass synth from the Browser and write a bass line of at least four notes in its Piano roll, then arrange the pattern in the Playlist so the beat and bass play for at least four bars.',
     setup: { channels: ['Kick', 'Clap', 'Hat', 'Snare'], patterns: [{ name: 'Pattern 1' }], view: 'Channel rack' },
     checks: [
-      { label: 'Drum beat: kicks, backbeat and hats', test: app => app.state.patterns.some(p => drumCount(app, p, ['Kick']) >= 4 && drumCount(app, p, ['Clap', 'Snare']) >= 2 && drumCount(app, p, ['Hat', 'Open hat']) >= 4) },
+      { label: 'Drum beat: kicks, backbeat and hats', test: app => app.state.patterns.some(p => {
+        const backbeat = chans(app).filter(c => c.inst === 'Clap' || c.inst === 'Snare');
+        // Beats two and four are zero-based steps 4 and 12 in the channel rack.
+        return [4, 12].every(step => backbeat.some(c => stepsOf(p, c).includes(step)))
+          && drumCount(app, p, ['Kick']) >= 4 && drumCount(app, p, ['Hat', 'Open hat']) >= 4;
+      }) },
       { label: 'Bass line of four or more notes', test: app => app.state.patterns.some(p => chanByInst(app, 'Bass synth').some(c => notesOf(p, c).length >= 4)) },
       { label: 'Beat and bass arranged for 4+ bars', test: app => {
         const bars = kind => {
@@ -1211,9 +1227,14 @@ export const TASKS = [
   },
 ];
 
-export function evaluate(task, app) {
-  return task.checks.map(c => {
-    try { return !!c.test(app); } catch (e) { void isErr; return false; }
+export function evaluate(task, app, { strict = false } = {}) {
+  return task.checks.map(check => {
+    try {
+      return !!check.test(app, task.setup);
+    } catch (error) {
+      if (strict) throw new Error(`Grader failed for ${task.id} (${check.label}): ${error?.message || error}`, { cause: error });
+      return false;
+    }
   });
 }
 
