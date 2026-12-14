@@ -4,7 +4,7 @@
 import { Workspace } from './workspace.js';
 import { TASKS, evaluate, APP_ORDER, KINDS } from './tasks.js';
 import { coachTurn } from './coach.js';
-import { learnerTurn, OPENERS, PERSONAS } from './learner.js';
+import { learnerTurn, OPENERS, PERSONAS, DEFAULT_LEARNER_MODEL } from './learner.js';
 import { EXAMPLE } from './example.js';
 import { Session, loadHistory, saveRun, clearHistory, historyCSV, download } from './session.js';
 
@@ -13,8 +13,9 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 
 // ------------------------------------------------------------------ settings
 const SETTINGS_KEY = 'digitalCoachSettings.v3';
-const DEFAULTS = { endpoint: 'https://openrouter.ai/api/v1', coachModel: 'google/gemini-2.5-flash', learnerModel: '', coachContext: 'actions', learnerVision: true, seed: 20261202 };
+const DEFAULTS = { endpoint: 'https://openrouter.ai/api/v1', coachModel: 'google/gemini-2.5-flash', learnerModel: DEFAULT_LEARNER_MODEL, coachContext: 'actions', learnerVision: true, seed: 20261202 };
 const settings = { ...DEFAULTS, ...safeJSON(localStorage.getItem(SETTINGS_KEY)) };
+settings.learnerModel ||= DEFAULT_LEARNER_MODEL;
 let apiKey = sessionStorage.getItem('digitalCoachKey') || '';
 function safeJSON(s) { try { return JSON.parse(s) || {}; } catch { return {}; } }
 const llmSettings = () => ({ ...settings, apiKey });
@@ -249,7 +250,7 @@ async function runEpisode(signal) {
   const persona = run.persona, phase = run.phase;
   const label = PERSONAS[persona].label;
   loadTask(task.id);
-  session.log('run_start', { task: task.id, persona, phase, maxTurns: run.maxTurns, coachModel: settings.coachModel, learnerModel: settings.learnerModel || settings.coachModel, coachContext: settings.coachContext });
+  session.log('run_start', { task: task.id, persona, phase, maxTurns: run.maxTurns, coachModel: settings.coachModel, learnerModel: settings.learnerModel, coachContext: settings.coachContext });
   bubble('system', `Simulated run · ${label} · ${phase === 'transfer' ? 'independent transfer' : 'guided practice'} · up to ${run.maxTurns} coach turns`);
   let lastResults = [];
   let opener = OPENERS[persona];
@@ -302,7 +303,7 @@ function finishRecord(t0) {
   const avg = a => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : 0);
   const record = {
     at: new Date().toISOString(), taskId: task.id, title: task.title, app: task.app, kind: task.kind,
-    coachModel: settings.coachModel, learnerModel: settings.learnerModel || settings.coachModel,
+    coachModel: settings.coachModel, learnerModel: settings.learnerModel,
     persona: run.persona, phase: run.phase, coachContext: settings.coachContext, seed: settings.seed, maxTurns: run.maxTurns,
     success: passed === task.checks.length, passed, total: task.checks.length,
     turnsUsed: run.turnsUsed || 0, turnToSuccess: run.turnToSuccess ?? '', learnerActions: run.actions, failedActions: run.failed,
@@ -543,7 +544,7 @@ function openSettings() {
 function saveSettings() {
   settings.endpoint = $('#endpoint').value.trim() || DEFAULTS.endpoint;
   settings.coachModel = $('#coach-model').value.trim() || DEFAULTS.coachModel;
-  settings.learnerModel = $('#learner-model').value.trim();
+  settings.learnerModel = $('#learner-model').value.trim() || DEFAULT_LEARNER_MODEL;
   settings.coachContext = $('#coach-context').value;
   settings.learnerVision = $('#learner-vision').checked;
   settings.seed = Number($('#seed').value) || 0;

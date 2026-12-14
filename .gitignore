@@ -1,4 +1,5 @@
 node_modules/
+benchmark-results/
 .env
 .env.*
 !.env.example

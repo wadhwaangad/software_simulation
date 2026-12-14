@@ -1,0 +1,38 @@
+name: Benchmark pilot
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install --with-deps chromium --only-shell
+      - run: node --test tests/pilot.test.mjs tests/pilot-browser.test.mjs
+      - name: Check app graders and browser evaluation loop
+        run: |
+          node server.mjs &
+          trap 'kill $!' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4173/ -o /dev/null
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright-core';
+          const browser = await chromium.launch();
+          try {
+            for (const suite of ['index.html', 'smoke.html', 'e2e.html']) {
+              const page = await browser.newPage();
+              await page.goto('http://127.0.0.1:4173/tests/' + suite);
+              await page.waitForFunction(() => ['PASS', 'FAIL'].includes(document.title), null, { timeout: 180000 });
+              const report = await page.locator('#out').innerText();
+              if (await page.title() === 'FAIL') throw Error(report);
+              console.log(suite, report.split('\n')[0]);
+              await page.close();
+            }
+          } finally { await browser.close(); }
+          JS
+      - run: npm run benchmark -- --mock
+      - run: node -e "const s=require('./benchmark-results/pilot-v1-mock/summary.json'); if(s.matchedBlocks!==24 || s.conditions.some(c=>c.successes!==24)) process.exit(1)"

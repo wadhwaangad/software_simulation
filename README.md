@@ -74,6 +74,43 @@ python -m http.server 4173
 
 Open **Settings** and enter an endpoint and key for any OpenAI-compatible chat API that accepts images. The default is OpenRouter with `google/gemini-2.5-flash`. You can use a separate, cheaper model for the simulated learner. Requests go directly from the browser to the endpoint.
 
+## Eight-task coach benchmark
+
+The `pilot-v1` guided-practice comparison uses two public tasks from each simulator. It measures how much a coach improves task completion for a fixed simulated novice.
+
+| App | Tasks |
+| --- | --- |
+| Excel | Pivot Table & Charts, Repair Broken Lookups |
+| Figma | Fix Inconsistent Buttons, Click-Through Onboarding Prototype |
+| Onshape | Mounting Plate, Fix a Faulty Cover Plate |
+| FL Studio | Beat, Find the Wrong Notes |
+
+Install Node 20 or newer, then install the locked dependencies and headless Chromium:
+
+```sh
+npm ci
+npm run benchmark:install-browser
+npm run benchmark -- --mock
+```
+
+The offline mock replays reference actions through the real browser, screenshots, prompts and graders. Its scores verify the runner. For live performance measurements, set `OPENROUTER_API_KEY` in your environment and pass each coach as a separate argument. For example:
+
+```sh
+npm run benchmark -- --coach google/gemini-2.5-flash --coach openai/gpt-4o --out benchmark-results/comparison
+```
+
+Add `--plan` to inspect the schedule without making model calls or writing results. For another OpenAI-compatible service, use `--endpoint` and `BENCHMARK_API_KEY`. That endpoint must support images and serve every requested model including the pinned learner ID. To use an existing Chromium installation, pass `--browser "path/to/executable"`.
+
+Every task runs with seeds 17, 41 and 73. The learner is fixed at `openai/gpt-4o-mini-2024-07-18` with vision, a screen summary and at most four actions per turn for ten learner turns. Candidate coaches see the screenshot and learner actions. An independent learner and a fixed per-task hint script supply the two baselines. Two candidate coaches therefore produce 96 episodes across 24 matched task–seed blocks. Seeds are requested from the provider; exact model replies can vary between runs.
+
+Each output directory contains:
+
+- `manifest.json` with the schedule, model IDs, scripts, protocol fingerprint and browser version.
+- `episodes/*.json` with per-turn messages and actions, final app state, rubric checks, token counts when reported, and any errors.
+- `summary.json` with raw completion rate among scored episodes, mean fraction of rubric checks passed, learner turns, and results by app. The headline `pairedGainPp` is the completion-rate difference in percentage points versus the uncoached learner, computed on the task–seed blocks successfully scored in **every** condition. Inspect matched, errored and pending counts alongside it.
+
+Repeat the same command with `--resume` to skip scored episodes and retry missing or errored ones. Resume verifies the saved configuration and implementation fingerprint. Ctrl+C leaves finished episodes on disk. If a hard kill leaves a `.running` file, verify its PID has exited before removing that lock and resuming.
+
 ## Tests
 
 Start the server, then open these pages in a browser. You can also run them headless, for example with `chrome --headless=new --dump-dom <url>`.
