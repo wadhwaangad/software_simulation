@@ -2,6 +2,7 @@
 // simulated-learner evaluation runs, telemetry panels and export.
 
 import { Workspace } from './workspace.js';
+import { W, H } from './ui/kit.js';
 import { TASKS, evaluate, APP_ORDER, KINDS } from './tasks.js';
 import { coachTurn } from './coach.js';
 import { learnerTurn, OPENERS, PERSONAS, DEFAULT_LEARNER_MODEL } from './learner.js';
@@ -132,7 +133,7 @@ function renderWelcome() {
   w.append(starters);
   const demo = el('button', 'example-btn', '▶ Watch an example session');
   demo.type = 'button';
-  demo.title = 'A scripted coach and learner work through a task. No API key needed.';
+  demo.title = 'A scripted coach and learner build a trap beat in FL Studio. No API key needed.';
   demo.onclick = playExample;
   w.append(demo);
   box.append(w);
@@ -397,6 +398,7 @@ async function playExample() {
   const wait = ms => new Promise(r => { const t = setTimeout(r, ms); signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
   try {
     loadTask(EXAMPLE.task);
+    await ws.ghostTo(W * 0.55, H * 0.55, 10);
     bubble('system', `Example session · ${task.title} · scripted coach and learner, no API key needed. Watch the window and the rubric above.`);
     session.log('example_start', { task: task.id });
     status('Example: the learner opens the session…');
@@ -414,9 +416,19 @@ async function playExample() {
       const results = [];
       for (const [name, args] of step.actions) {
         if (signal.aborted) break;
+        // Glide the demo pointer to the control first, so the viewer sees
+        // where the action happens; drags press, move, then release.
+        const at = ws.app.locate?.(name, args);
+        if (at) {
+          await ws.ghostTo(at.x, at.y, step.actions.length > 4 ? 380 : 620);
+          if (signal.aborted) break;
+          if (at.to) { ws.ghostPress(true); await wait(160); await ws.ghostTo(at.to.x, at.to.y, 420); }
+          else ws.ghostClick();
+        }
         const r = ws.act(name, args, 'learner');
+        if (at?.to) ws.ghostPress(false);
         results.push({ name, args, ok: r.ok, error: r.error, summary: summarize({ name, args }) });
-        await wait(700);
+        await wait(at ? 260 : 700);
       }
       if (signal.aborted) break;
       if (step.say) bubble('learner', step.say, { sim: true, who: 'Learner · example', actions: results });
@@ -427,6 +439,7 @@ async function playExample() {
     status(signal.aborted ? 'Example stopped.' : `Example finished: ${n}/${rubric.length} rubric checks passed. Reset the task to try it yourself, or add an API key to evaluate a real coach.`, signal.aborted ? '' : 'ok');
     session.log('example_end', { task: task.id, passed: n, total: rubric.length, stopped: signal.aborted });
   } finally {
+    ws.ghostHide();
     demo = null;
     lock(false);
     idleStatus();
@@ -604,7 +617,7 @@ $('#replay-range').oninput = () => renderReplay(false);
 $('#record').onclick = toggleRecording;
 document.querySelectorAll('.tabs [role=tab]').forEach(b => { b.onclick = () => selectTab(b.dataset.tab); });
 
-loadTask(location.hash.slice(1) || 'figma-poster');
+loadTask(location.hash.slice(1) || 'fl-trap');
 idleStatus();
 renderHistory();
 window.__lab = { ws, session, get task() { return task; }, get rubric() { return rubric; }, TASKS };

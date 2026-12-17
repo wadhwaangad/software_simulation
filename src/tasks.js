@@ -1,990 +1,81 @@
 // Task catalog. Each task seeds a simulated application (`setup`) and grades
 // the learner's work with `checks` that inspect real application state — the
-// computed spreadsheet, the layer tree, the note grid, the solid geometry —
-// never which buttons were pressed.
+// note grid, clips and mixer of the DAW; the layer stack, masks, adjustments
+// and document of the photo editor — never which buttons were pressed.
 //
-// The first tasks of each app follow Appendix C of DigitalCoach (Figma,
-// Onshape, FL Studio, Excel); instructions are paraphrased and checks are this
-// project's own. The rest widen the catalog across task types (`kind`): many
-// start from an existing file that has to be fixed, changed, cleaned up,
-// analysed or presented rather than built from scratch.
+// The first FL Studio tasks follow Appendix C of DigitalCoach; instructions are
+// paraphrased and checks are this project's own. The rest widen the catalog
+// across task types (`kind`): many start from an existing project that has to
+// be fixed, changed, cleaned up or prepared for delivery rather than built from
+// scratch.
 
-import { functionsUsed, refsUsed, isErr } from './apps/formula.js';
+import { IMAGES, ellipsePoly } from './apps/raster-art.js';
 
 // Task types. Every task has one; the UI shows it and runs can be scoped to it.
 export const KINDS = {
   build: { label: 'Build', blurb: 'Create something new from a specification.' },
   modify: { label: 'Modify', blurb: 'Change existing work to meet a new requirement.' },
   fix: { label: 'Fix', blurb: 'Find and repair the mistakes in a broken file.' },
-  analyze: { label: 'Analyze', blurb: 'Work out answers from the data or model.' },
-  cleanup: { label: 'Clean up', blurb: 'Tidy and organize messy input.' },
-  present: { label: 'Present', blurb: 'Format and visualize results for an audience.' },
+  cleanup: { label: 'Clean up', blurb: 'Tidy and organize a messy project.' },
+  present: { label: 'Deliver', blurb: 'Prepare finished work for release or an audience.' },
 };
 
-// ------------------------------------------------------------ check helpers
-const near = (a, b, tol = 0.011) => typeof a === 'number' && Math.abs(a - b) <= tol;
-const textEq = (a, b) => typeof a === 'string' && a.trim().toLowerCase() === String(b).toLowerCase();
 const rows = (r0, r1) => Array.from({ length: r1 - r0 + 1 }, (_, i) => r0 + i);
-const isFormula = s => typeof s === 'string' && s.startsWith('=');
 
-function sheetCheck(fn) {
-  return app => {
-    const ev = app.q.evaluator();
-    const val = (sheet, ref) => {
-      const m = /^([A-Z]+)(\d+)$/.exec(ref);
-      const c = m[1].charCodeAt(0) - 65, r = Number(m[2]) - 1;
-      return ev.value(app.q.sheet(sheet)?.name ?? sheet, r, c);
-    };
-    return fn({ val, raw: app.q.raw, app });
-  };
-}
-
-const sheetVal = (app, sheet, ref) => {
-  const m = /^([A-Z])(\d+)$/.exec(ref);
-  return app.q.evaluator().value(app.q.sheet(sheet)?.name ?? sheet, Number(m[2]) - 1, m[1].charCodeAt(0) - 65);
-};
-const fmtOf = (app, sheet, ref) => app.q.sheet(sheet)?.fmt[ref] || {};
-const cellsIn = (r0, r1, cols) => rows(r0, r1).flatMap(r => cols.map(c => c + r));
-const noErrors = (app, sheet, refs) => refs.every(ref => !isErr(sheetVal(app, sheet, ref)));
-
-// Design helpers
-const D = app => app.q;
-const DEFAULT_NAME = /^(Rectangle|Ellipse|Text|Vector|Frame|Group|Component) \d+$/;
-const byLayerName = (app, name, root) => (root ? D(app).descendants(root) : D(app).nodes()).filter(n => n.name.trim().toLowerCase() === name.toLowerCase());
-const luminance = hex => {
-  const m = /^#?([0-9a-f]{6})/i.exec(hex || '');
-  if (!m) return null;
-  const [r, g, b] = [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-};
-const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-const topFrames = app => D(app).nodes().filter(n => n.type === 'frame' && !n.parent);
-const containersOf = app => D(app).nodes().filter(n => n.type === 'frame' || n.type === 'component');
-const shapesIn = (app, n) => D(app).descendants(n).filter(x => x.type === 'rect' || x.type === 'ellipse' || x.type === 'path');
-const isCurved = n => n.type === 'path' && n.points.some(p => p.hx || p.hy);
-
-// DAW helpers
+// ------------------------------------------------------------ DAW helpers
 const chans = app => app.state.channels;
 const chanByInst = (app, inst) => chans(app).filter(c => c.inst === inst);
 const stepsOf = (p, c) => (c ? p.steps[c.id] || [] : []);
 const notesOf = (p, c) => (c ? p.notes[c.id] || [] : []);
 const drumCount = (app, p, names) => Math.max(0, ...names.flatMap(n => chanByInst(app, n)).map(c => stepsOf(p, c).length));
-
-// CAD helpers
-const solid = app => app.q.solid();
-const feats = app => app.q.features();
-const sketchOf = (app, f) => feats(app).find(s => s.id === f.sketch);
-const bboxSize = app => solid(app).stats().bbox?.size;
-const bbox = app => solid(app).stats().bbox;
-const inside = (app, p) => solid(app).inside(p);
-// Material all around a circle of radius r about (cx, cy) at height z (in the XY plane).
-const ringSolid = (app, cx, cy, r, z, n = 12) => Array.from({ length: n }, (_, k) => k * 2 * Math.PI / n).every(a => inside(app, [cx + r * Math.cos(a), cy + r * Math.sin(a), z]));
-// A vertical hole: empty along its axis at several heights, solid just outside its radius.
-const throughHole = (app, cx, cy, d) => {
-  const b = bbox(app);
-  if (!b) return false;
-  const [z0, z1] = [b.lo[2], b.hi[2]];
-  return [0.1, 0.5, 0.9].every(t => !inside(app, [cx, cy, z0 + t * (z1 - z0)])) && ringSolid(app, cx, cy, d / 2 + 1.5, (z0 + z1) / 2);
-};
-const centeredXY = (app, tol = 2) => { const b = bbox(app); return !!b && Math.abs(b.lo[0] + b.hi[0]) / 2 <= tol && Math.abs(b.lo[1] + b.hi[1]) / 2 <= tol; };
-
-// More DAW helpers
 const C_MINOR = new Set([0, 2, 3, 5, 7, 8, 10]);
+const C_MAJOR = new Set([0, 2, 4, 5, 7, 9, 11]);
 const stepSet = (app, p, name) => new Set(stepsOf(p, chans(app).find(c => c.name === name)));
 const sameSet = (a, b) => a.size === b.length && b.every(x => a.has(x));
 const patByName = (app, name) => app.state.patterns.find(p => p.name.toLowerCase() === name.toLowerCase());
 const dbOf = (app, v) => app.q.faderToDb(v);
+const N = (pitch, start, len, vel = 100) => ({ pitch, start, len, vel });
+const unionSteps = (app, p, insts) => new Set(insts.flatMap(i => chanByInst(app, i)).flatMap(c => stepsOf(p, c)));
+const insertOf = (app, c) => (c && c.insert ? app.state.inserts[c.insert] : null);
+
+// ------------------------------------------------------ photo editor helpers
+const PL = (app, name) => app.q.layer(name);
+const stack = app => app.state.layers;
+const above = (app, a, b) => !!a && !!b && app.q.idx(a) > app.q.idx(b);
+const textLayers = app => stack(app).filter(l => l.type === 'text');
+const textCenter = (app, l) => { const b = app.q.box(l); return [b.x + b.w / 2, b.y + b.h / 2]; };
+// Grid of document points at least `margin` px from the polygon's edge,
+// split into inside and outside. Graders compare a mask against a region on
+// these points, so a mask passes if it follows the region with a soft edge.
+function regionSamples(app, poly, margin = 14, step = 22) {
+  const { w, h } = app.state.doc;
+  const inside = [], outside = [];
+  for (let y = step / 2; y < h; y += step) for (let x = step / 2; x < w; x += step) {
+    if (app.q.edgeDist(poly, x, y) <= margin) continue;
+    (app.q.inPoly(poly, x, y) ? inside : outside).push([x, y]);
+  }
+  return { inside, outside };
+}
+function maskFollows(app, layer, poly, { margin = 14, need = 0.985 } = {}) {
+  if (!layer?.mask || !poly) return false;
+  const { inside, outside } = regionSamples(app, poly, margin);
+  const okIn = inside.filter(([x, y]) => app.q.maskAt(layer.mask, x, y) >= 0.75).length;
+  const okOut = outside.filter(([x, y]) => app.q.maskAt(layer.mask, x, y) <= 0.25).length;
+  return inside.length > 0 && okIn / inside.length >= need && okOut / Math.max(1, outside.length) >= need;
+}
+const inBox = (app, l, margin) => { const b = app.q.polyBox(app.q.corners(app.q.box(l))); const { w, h } = app.state.doc; return b.x >= margin - 0.5 && b.y >= margin - 0.5 && b.x + b.w <= w - margin + 0.5 && b.y + b.h <= h - margin + 0.5; };
+const adjs = (app, type) => stack(app).filter(l => l.type === 'adjust' && l.visible && (!type || l.adj === type));
+const hueDist = (a, b) => { const d = Math.abs(((a - b) % 360 + 540) % 360 - 180); return d; };
+const wrapHue = h => ((h % 360) + 540) % 360 - 180;
+const DEFAULT_NAME = /^(layer \d+( copy( \d+)?)?|rectangle \d+|ellipse \d+|text \d+|color fill \d+|group \d+|layer)$/i;
+const covers = (app, poly, box, pad = 2) => [[box.x - pad, box.y - pad], [box.x + box.w + pad, box.y - pad], [box.x + box.w + pad, box.y + box.h + pad], [box.x - pad, box.y + box.h + pad], [box.x + box.w / 2, box.y + box.h / 2]].every(([x, y]) => app.q.inPoly(poly, x, y));
+const distractionBox = (app, l, name) => {
+  const d = app.q.native(l).distractions.find(x => x.name === name).box;
+  const [x0, y0] = app.q.imgToDoc(l, d.u, d.v), [x1, y1] = app.q.imgToDoc(l, d.u + d.w, d.v + d.h);
+  return { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) };
+};
 
 export const TASKS = [
-  // ============================================================== Excel
-  {
-    id: 'excel-sumifs', kind: 'build', app: 'Excel', title: 'SUMIFS Revenue Analysis', book: 'Regional Revenue',
-    goal: 'The raw sales log is in A1:E16. Fill the summary table H2:I5 with the total revenue for each region (column G) in each quarter (row 1) using SUMIFS. Write one formula that refers to the region and quarter labels so it can be filled across the whole table.',
-    setup: {
-      sheets: [{
-        name: 'Sales',
-        colW: { A: 70, B: 76, C: 76, D: 70, E: 84, F: 30, G: 86, H: 104, I: 104 },
-        rows: [
-          ['Date', 'Region', 'Product', 'Quarter', 'Revenue', '', 'Region', 'Q1', 'Q2'],
-          ['Jan 08', 'West', 'Audio', 'Q1', 2880, '', 'North'],
-          ['Jan 19', 'East', 'Video', 'Q1', 3240, '', 'South'],
-          ['Feb 02', 'North', 'Audio', 'Q1', 1460, '', 'East'],
-          ['Feb 14', 'South', 'Video', 'Q1', 2150, '', 'West'],
-          ['Mar 03', 'West', 'Video', 'Q1', 4120],
-          ['Mar 21', 'East', 'Audio', 'Q1', 1980],
-          ['Apr 03', 'West', 'Audio', 'Q2', 3310],
-          ['Apr 18', 'North', 'Video', 'Q2', 2770],
-          ['Apr 27', 'East', 'Video', 'Q2', 5580],
-          ['May 02', 'South', 'Audio', 'Q2', 1440],
-          ['May 16', 'West', 'Video', 'Q2', 3960],
-          ['May 30', 'North', 'Audio', 'Q2', 2210],
-          ['Jun 07', 'East', 'Audio', 'Q2', 3360],
-          ['Jun 15', 'South', 'Video', 'Q2', 2640],
-          ['Jun 28', 'West', 'Audio', 'Q2', 1890],
-        ],
-      }],
-    },
-    checks: [
-      { label: 'All eight summary totals are correct', test: sheetCheck(({ val }) => {
-        const data = rows(2, 16).map(r => [val('Sales', 'B' + r), val('Sales', 'D' + r), val('Sales', 'E' + r)]);
-        return rows(2, 5).every(r => ['H', 'I'].every(col => {
-          const region = val('Sales', 'G' + r), q = val('Sales', col + '1');
-          const expected = data.filter(d => d[0] === region && d[1] === q).reduce((s, d) => s + d[2], 0);
-          return near(val('Sales', col + r), expected);
-        }));
-      }) },
-      { label: 'Totals are calculated with SUMIFS', test: sheetCheck(({ raw }) => rows(2, 5).every(r => ['H', 'I'].every(c => functionsUsed(raw('Sales', c + r)).includes('SUMIFS')))) },
-      { label: 'Criteria refer to the region and quarter labels', test: sheetCheck(({ raw }) => rows(2, 5).every(r => ['H', 'I'].every(c => {
-        const refs = refsUsed(raw('Sales', c + r));
-        return refs.includes('G' + r) && refs.includes(c + '1');
-      }))) },
-    ],
-  },
-  {
-    id: 'excel-vlookup', kind: 'build', app: 'Excel', title: 'VLOOKUP Price Lookup', book: 'Order Lines',
-    goal: 'On the Orders sheet, fill Category, Unit Price and Tax Rate (D2:F9) by looking up each Product ID in the Prices sheet with VLOOKUP (exact match). Then calculate each line Total in G2:G9 as Qty × Unit Price × (1 + Tax Rate).',
-    setup: {
-      sheets: [
-        {
-          name: 'Orders',
-          colW: { A: 70, B: 90, C: 56, D: 100, E: 92, F: 86, G: 92 },
-          rows: [
-            ['Order', 'Product ID', 'Qty', 'Category', 'Unit Price', 'Tax Rate', 'Total'],
-            [1001, 'P-101', 4], [1002, 'P-310', 2], [1003, 'P-117', 6], [1004, 'P-404', 3],
-            [1005, 'P-222', 5], [1006, 'P-150', 1], [1007, 'P-101', 2], [1008, 'P-117', 10],
-          ],
-        },
-        {
-          name: 'Prices',
-          colW: { A: 90, B: 120, C: 100, D: 90, E: 80 },
-          rows: [
-            ['Product ID', 'Product', 'Category', 'Unit Price', 'Tax Rate'],
-            ['P-310', 'Desk lamp', 'Lighting', 38, 0.08],
-            ['P-101', 'Ceramic mug', 'Kitchen', 12.5, 0.05],
-            ['P-222', 'Canvas tote', 'Bags', 16, 0.07],
-            ['P-117', 'Notebook set', 'Stationery', 8.25, 0],
-            ['P-404', 'Travel tumbler', 'Kitchen', 21, 0.05],
-            ['P-150', 'Wall clock', 'Decor', 27, 0.08],
-          ],
-        },
-      ],
-    },
-    checks: [
-      { label: 'Category, price and tax rate match the price list', test: sheetCheck(({ val }) => {
-        const prices = new Map(rows(2, 7).map(r => [val('Prices', 'A' + r), [val('Prices', 'C' + r), val('Prices', 'D' + r), val('Prices', 'E' + r)]]));
-        return rows(2, 9).every(r => {
-          const p = prices.get(val('Orders', 'B' + r));
-          return p && textEq(val('Orders', 'D' + r), p[0]) && near(val('Orders', 'E' + r), p[1]) && near(val('Orders', 'F' + r), p[2]);
-        });
-      }) },
-      { label: 'Lookups use VLOOKUP with exact match', test: sheetCheck(({ raw }) => rows(2, 9).every(r => ['D', 'E', 'F'].every(c => {
-        const f = raw('Orders', c + r);
-        return functionsUsed(f).includes('VLOOKUP') && /,\s*(FALSE|0)\s*\)\s*$/i.test(f);
-      }))) },
-      { label: 'Line totals include tax', test: sheetCheck(({ val, raw }) => rows(2, 9).every(r => {
-        const q = val('Orders', 'C' + r), pr = val('Orders', 'E' + r), t = val('Orders', 'F' + r);
-        return isFormula(raw('Orders', 'G' + r)) && typeof pr === 'number' && typeof t === 'number' && near(val('Orders', 'G' + r), q * pr * (1 + t), 0.011);
-      })) },
-    ],
-  },
-  {
-    id: 'excel-pivot', kind: 'analyze', app: 'Excel', title: 'Pivot Table & Charts', book: 'Sales by Rep',
-    goal: 'Answer two business questions with PivotTables built from the Sales sheet. First, make a PivotTable of total Revenue by Region, add a column or bar chart of it, and type the top region into I1. Second, make another PivotTable of total Revenue by Rep and type the top rep into I2.',
-    setup: {
-      sheets: [{
-        name: 'Sales',
-        colW: { A: 70, B: 76, C: 80, D: 60, E: 56, F: 80, G: 24, H: 90, I: 100 },
-        rows: [
-          ['Region', 'Rep', 'Product', 'Month', 'Units', 'Revenue', '', 'Top region:', ''],
-          ['North', 'Avery', 'Audio', 'Jan', 12, 2160, '', 'Top rep:'], ['South', 'Blake', 'Video', 'Jan', 9, 2790], ['East', 'Casey', 'Audio', 'Jan', 15, 2700],
-          ['West', 'Devon', 'Video', 'Jan', 14, 4340], ['North', 'Avery', 'Video', 'Feb', 8, 2480], ['South', 'Blake', 'Audio', 'Feb', 11, 1980],
-          ['East', 'Casey', 'Video', 'Feb', 7, 2170], ['West', 'Devon', 'Audio', 'Feb', 16, 2880], ['North', 'Emery', 'Audio', 'Mar', 10, 1800],
-          ['South', 'Blake', 'Video', 'Mar', 12, 3720], ['East', 'Finley', 'Audio', 'Mar', 9, 1620], ['West', 'Devon', 'Video', 'Mar', 13, 4030],
-          ['North', 'Emery', 'Video', 'Apr', 6, 1860], ['South', 'Gray', 'Audio', 'Apr', 14, 2520], ['East', 'Finley', 'Video', 'Apr', 11, 3410],
-          ['West', 'Harper', 'Audio', 'Apr', 10, 1800], ['North', 'Avery', 'Audio', 'May', 13, 2340], ['South', 'Gray', 'Video', 'May', 5, 1550],
-          ['East', 'Casey', 'Audio', 'May', 12, 2160], ['West', 'Harper', 'Video', 'May', 9, 2790],
-        ],
-        fmt: { H1: { bold: true }, I1: { fill: '#fff4cc' }, H2: { bold: true }, I2: { fill: '#fff4cc' } },
-      }],
-    },
-    checks: [
-      { label: 'PivotTable totals Revenue by Region', test: app => app.q.pivots().some(p => p.rows.includes('Region') && p.values.includes('Revenue')) },
-      { label: 'A column or bar chart shows the regional totals', test: (app, setup) => {
-        const source = setup.sheets.find(s => s.name === 'Sales');
-        const [headers, ...sales] = source.rows;
-        const regionCol = headers.indexOf('Region'), revenueCol = headers.indexOf('Revenue');
-        const totals = new Map();
-        for (const row of sales) {
-          const region = row[regionCol];
-          totals.set(region, (totals.get(region) || 0) + row[revenueCol]);
-        }
-        return app.q.charts().some(ch => {
-          if (!['column', 'bar'].includes(ch.type)) return false;
-          const data = app.q.chartSeries(ch);
-          if (!data || data.categories.length !== totals.size || new Set(data.categories).size !== totals.size) return false;
-          return data.series.some(series => data.categories.every((region, i) => near(series.values[i], totals.get(region))));
-        });
-      } },
-      { label: 'I1 names the top region', test: sheetCheck(({ val }) => {
-        const totals = {};
-        rows(2, 21).forEach(r => { totals[val('Sales', 'A' + r)] = (totals[val('Sales', 'A' + r)] || 0) + val('Sales', 'F' + r); });
-        const top = Object.entries(totals).sort((a, b) => b[1] - a[1])[0][0];
-        return textEq(val('Sales', 'I1'), top);
-      }) },
-      { label: 'A second PivotTable totals Revenue by Rep', test: app => app.q.pivots().some(p => p.rows.includes('Rep') && p.values.includes('Revenue')) },
-      { label: 'I2 names the top rep', test: sheetCheck(({ val }) => {
-        const totals = {};
-        rows(2, 21).forEach(r => { totals[val('Sales', 'B' + r)] = (totals[val('Sales', 'B' + r)] || 0) + val('Sales', 'F' + r); });
-        const top = Object.entries(totals).sort((a, b) => b[1] - a[1])[0][0];
-        return textEq(val('Sales', 'I2'), top);
-      }) },
-    ],
-  },
-  {
-    id: 'sales', kind: 'analyze', app: 'Excel', group: 'Excel practice', title: 'Monthly sales summary', book: 'Q2 Regional Sales',
-    goal: 'Calculate each region\'s total sales (Jan–Mar) in column E with a formula, then put the name of the top-performing region in B10.',
-    setup: {
-      sheets: [{
-        name: 'Sheet1',
-        colW: { A: 120 },
-        rows: [['Region', 'Jan', 'Feb', 'Mar', 'Total'], ['North', 1200, 1450, 1320], ['South', 980, 1100, 1250], ['East', 1560, 1420, 1670], ['West', 1120, 1280, 1190], ['Central', 1390, 1510, 1460], [], [], [], ['Top region']],
-        fmt: { A10: { bold: true }, B10: { fill: '#fff4cc' } },
-      }],
-    },
-    checks: [
-      { label: 'Each region total is correct', test: sheetCheck(({ val }) => rows(2, 6).every(r => near(val('Sheet1', 'E' + r), ['B', 'C', 'D'].reduce((s, c) => s + val('Sheet1', c + r), 0)))) },
-      { label: 'B10 names the top region', test: sheetCheck(({ val }) => textEq(val('Sheet1', 'B10'), 'East')) },
-      { label: 'Totals use formulas that reference their row', test: sheetCheck(({ raw }) => rows(2, 6).every(r => refsUsed(raw('Sheet1', 'E' + r)).some(x => x.endsWith(String(r))))) },
-    ],
-  },
-  {
-    id: 'budget', kind: 'analyze', app: 'Excel', group: 'Excel practice', title: 'Department budget review', book: 'Department Budget',
-    goal: 'In column D calculate each line\'s variance (Spent − Budget) with a formula. In column E label each line "Review" if it is over budget or "On track" otherwise. Put the category with the largest overspend in B10.',
-    setup: {
-      sheets: [{
-        name: 'Sheet1', colW: { A: 140 },
-        rows: [['Category', 'Budget', 'Spent', 'Variance', 'Status'], ['Marketing', 12000, 13850], ['Travel', 6500, 4920], ['Software', 4200, 5175], ['Training', 3000, 3250], ['Supplies', 1800, 1460], [], [], [], ['Largest overspend']],
-        fmt: { A10: { bold: true }, B10: { fill: '#fff4cc' } },
-      }],
-    },
-    checks: [
-      { label: 'Variances are calculated with formulas', test: sheetCheck(({ val, raw }) => rows(2, 6).every(r => isFormula(raw('Sheet1', 'D' + r)) && near(val('Sheet1', 'D' + r), val('Sheet1', 'C' + r) - val('Sheet1', 'B' + r)))) },
-      { label: 'Each line is labelled Review or On track', test: sheetCheck(({ val }) => rows(2, 6).every(r => textEq(val('Sheet1', 'E' + r), val('Sheet1', 'C' + r) > val('Sheet1', 'B' + r) ? 'Review' : 'On track'))) },
-      { label: 'B10 names the largest overspend', test: sheetCheck(({ val }) => textEq(val('Sheet1', 'B10'), 'Marketing')) },
-    ],
-  },
-  {
-    id: 'inventory', kind: 'build', app: 'Excel', group: 'Excel practice', title: 'Stockroom inventory triage', book: 'Stockroom Inventory',
-    goal: 'Calculate each item\'s stock value in column E (On hand × Unit cost) with a formula you fill down, and put the item that is furthest below its reorder point in B10.',
-    setup: {
-      sheets: [{
-        name: 'Sheet1', colW: { A: 140 },
-        rows: [['Item', 'On hand', 'Reorder at', 'Unit cost', 'Stock value'], ['HDMI cable', 18, 12, 8.5], ['USB hub', 7, 12, 24], ['Laptop stand', 14, 8, 32], ['Webcam', 5, 8, 49], ['Wireless mouse', 22, 15, 18], [], [], [], ['Most urgent item']],
-        fmt: { A10: { bold: true }, B10: { fill: '#fff4cc' } },
-      }],
-    },
-    checks: [
-      { label: 'Stock values are correct', test: sheetCheck(({ val }) => rows(2, 6).every(r => near(val('Sheet1', 'E' + r), val('Sheet1', 'B' + r) * val('Sheet1', 'D' + r)))) },
-      { label: 'B10 names the most urgent reorder', test: sheetCheck(({ val }) => textEq(val('Sheet1', 'B10'), 'USB hub')) },
-      { label: 'Values use one relative formula filled down', test: sheetCheck(({ raw }) => rows(2, 6).every(r => { const refs = refsUsed(raw('Sheet1', 'E' + r)); return refs.includes('B' + r) && refs.includes('D' + r); })) },
-    ],
-  },
-  {
-    id: 'project', kind: 'build', app: 'Excel', group: 'Excel practice', title: 'Project status board', book: 'Launch Project Board',
-    goal: 'Set each Status in column D from its Progress in column E (100 = "Complete", 60–99 = "In progress", below 60 = "Blocked"), then calculate the average progress in B10 with a formula.',
-    setup: {
-      sheets: [{
-        name: 'Sheet1', colW: { A: 140 },
-        rows: [['Workstream', 'Owner', 'Due', 'Status', 'Progress'], ['Research', 'Ari', 'Jun 12', '', 100], ['Design', 'Morgan', 'Jun 18', '', 80], ['Prototype', 'Sam', 'Jun 25', '', 55], ['User testing', 'Lee', 'Jul 02', '', 35], ['Launch prep', 'Ari', 'Jul 10', '', 20], [], [], [], ['Average progress']],
-        fmt: { A10: { bold: true }, B10: { fill: '#fff4cc' } },
-      }],
-    },
-    checks: [
-      { label: 'Statuses match progress', test: sheetCheck(({ val }) => rows(2, 6).every(r => { const p = val('Sheet1', 'E' + r); return textEq(val('Sheet1', 'D' + r), p >= 100 ? 'Complete' : p >= 60 ? 'In progress' : 'Blocked'); })) },
-      { label: 'B10 shows the average progress (58)', test: sheetCheck(({ val }) => near(val('Sheet1', 'B10'), 58)) },
-      { label: 'The average is a formula over E2:E6', test: sheetCheck(({ raw }) => { const refs = refsUsed(raw('Sheet1', 'B10')); return refs.includes('E2') && refs.includes('E6'); }) },
-    ],
-  },
-  {
-    id: 'excel-fix-commission', kind: 'fix', app: 'Excel', title: 'Fix the Commission Report', book: 'Sales Commission',
-    goal: 'This commission report was filled down carelessly and its numbers are wrong. Find and fix the errors: every rep\'s commission (column C) must be their Sales × the commission rate in G1, the total in B9 must include every rep, and Share of sales (column D) must show each rep\'s share of the total, with no error values left in the report.',
-    setup: {
-      sheets: [{
-        name: 'Commission',
-        colW: { A: 90, B: 96, C: 110, D: 110, E: 30, F: 130, G: 70 },
-        rows: [
-          ['Rep', 'Sales', 'Commission', 'Share of sales', '', 'Commission rate', 0.06],
-          ['Avery', 18400, '=B2*G1', '=B2/B9'],
-          ['Blake', 22950, '=B3*G2', '=B3/B10'],
-          ['Casey', 15300, '=B4*G3', '=B4/B11'],
-          ['Devon', 27100, '=B5*G4', '=B5/B12'],
-          ['Emery', 19850, '=B6*G5', '=B6/B13'],
-          ['Finley', 24600, '=B7*G6', '=B7/B14'],
-          [],
-          ['Total', '=SUM(B2:B6)', '=SUM(C2:C7)'],
-        ],
-        fmt: { G1: { num: 'percent', fill: '#fff4cc' }, A9: { bold: true }, B9: { bold: true }, C9: { bold: true }, ...Object.fromEntries(rows(2, 7).map(r => ['D' + r, { num: 'percent', decimals: 1 }])) },
-      }],
-    },
-    checks: [
-      { label: 'Every commission is Sales × the rate in G1', test: sheetCheck(({ val, raw }) => rows(2, 7).every(r => near(val('Commission', 'C' + r), val('Commission', 'B' + r) * val('Commission', 'G1')) && refsUsed(raw('Commission', 'C' + r)).includes('G1'))) },
-      { label: 'B9 totals the sales of every rep', test: sheetCheck(({ val, raw }) => isFormula(raw('Commission', 'B9')) && near(val('Commission', 'B9'), rows(2, 7).reduce((s, r) => s + val('Commission', 'B' + r), 0))) },
-      { label: 'Shares of sales are correct', test: sheetCheck(({ val }) => {
-        const total = rows(2, 7).reduce((s, r) => s + val('Commission', 'B' + r), 0);
-        return rows(2, 7).every(r => near(val('Commission', 'D' + r), val('Commission', 'B' + r) / total, 0.0005));
-      }) },
-      { label: 'No error values remain', test: app => noErrors(app, 'Commission', cellsIn(1, 9, ['A', 'B', 'C', 'D', 'G'])) && near(sheetVal(app, 'Commission', 'C9'), sheetVal(app, 'Commission', 'B9') * sheetVal(app, 'Commission', 'G1')) },
-    ],
-  },
-  {
-    id: 'excel-fix-lookups', kind: 'fix', app: 'Excel', title: 'Repair Broken Lookups', book: 'Kitchen Invoice',
-    goal: 'The invoice lookups are broken: some descriptions show #N/A and the unit prices are wrong. Fix the formulas so every line shows the right Description and Unit price from the Catalog sheet (exact matches), every Line total is Qty × Unit price, and E10 shows the invoice total.',
-    setup: {
-      sheets: [
-        {
-          name: 'Invoice',
-          colW: { A: 84, B: 50, C: 120, D: 90, E: 96 },
-          rows: [
-            ['Item code', 'Qty', 'Description', 'Unit price', 'Line total'],
-            ...[['M-105', 4], ['P-480', 1], ['K-210', 2], ['B-060', 6], ['S-120', 3], ['T-330', 1], ['L-390', 2], ['C-240', 10]].map(([code, qty], i) => {
-              const r = i + 2;
-              return [code, qty, `=VLOOKUP(A${r},Catalog!A${r}:C${r + 7},2,FALSE)`, `=VLOOKUP(A${r},Catalog!$A$2:$C$9,2)`, `=B${r}*D${r}`];
-            }),
-            ['Total'],
-          ],
-          fmt: { A10: { bold: true }, E10: { bold: true, fill: '#fff4cc' } },
-        },
-        {
-          name: 'Catalog',
-          colW: { A: 84, B: 120, C: 80 },
-          rows: [
-            ['Code', 'Description', 'Price'],
-            ['K-210', 'Kettle', 34], ['M-105', 'Mug', 9.5], ['T-330', 'Teapot', 28], ['S-120', 'Spoon set', 12],
-            ['P-480', 'Pan', 45], ['B-060', 'Bowl', 7.25], ['C-240', 'Coaster pack', 6], ['L-390', 'Ladle', 11],
-          ],
-        },
-      ],
-    },
-    checks: [
-      { label: 'Every description matches the catalog', test: sheetCheck(({ val }) => {
-        const cat = new Map(rows(2, 9).map(r => [val('Catalog', 'A' + r), val('Catalog', 'B' + r)]));
-        return rows(2, 9).every(r => textEq(val('Invoice', 'C' + r), cat.get(val('Invoice', 'A' + r))));
-      }) },
-      { label: 'Every unit price matches the catalog', test: sheetCheck(({ val }) => {
-        const cat = new Map(rows(2, 9).map(r => [val('Catalog', 'A' + r), val('Catalog', 'C' + r)]));
-        return rows(2, 9).every(r => near(val('Invoice', 'D' + r), cat.get(val('Invoice', 'A' + r))));
-      }) },
-      { label: 'Line totals and the invoice total in E10 are right', test: sheetCheck(({ val, raw }) => {
-        const lines = rows(2, 9).map(r => val('Invoice', 'B' + r) * val('Invoice', 'D' + r));
-        return lines.every((t, i) => near(val('Invoice', 'E' + (i + 2)), t)) && isFormula(raw('Invoice', 'E10')) && near(val('Invoice', 'E10'), lines.reduce((a, b) => a + b, 0));
-      }) },
-      { label: 'No #N/A or other errors on the invoice', test: app => noErrors(app, 'Invoice', cellsIn(2, 10, ['C', 'D', 'E'])) && typeof sheetVal(app, 'Invoice', 'D2') === 'number' },
-    ],
-  },
-  {
-    id: 'excel-clean-contacts', kind: 'cleanup', app: 'Excel', title: 'Clean Up a Contact List', book: 'Customer Contacts',
-    goal: 'The contact list was pasted from several systems, so names, emails and cities have stray spaces and mixed capitals. With formulas (so they update if the raw data changes), fill D2:D9 with clean names in Proper Case with no extra spaces, E2:E9 with clean emails in lower case with no spaces, and F2:F9 with clean cities in Proper Case. Then count the Toronto contacts in I1 with a formula.',
-    setup: {
-      sheets: [{
-        name: 'Contacts',
-        colW: { A: 130, B: 200, C: 100, D: 120, E: 180, F: 100, G: 20, H: 140, I: 60 },
-        rows: [
-          ['Name (raw)', 'Email (raw)', 'City (raw)', 'Clean name', 'Clean email', 'Clean city', '', 'Contacts in Toronto'],
-          ['  aLICE   smith', 'Alice.Smith@Example.COM ', ' toronto'],
-          ['BOB JONES ', ' bob.jones@example.com', 'Vancouver'],
-          ['carla   diaz', 'CARLA.DIAZ@EXAMPLE.COM', 'TORONTO '],
-          ['dev patel', 'Dev.Patel@example.com', 'montreal'],
-          ['  erin o\'neil', 'erin.oneil@EXAMPLE.com  ', ' Toronto'],
-          ['FRANK  LI', 'frank.li@example.com', 'vancouver '],
-          ['grace kim ', ' GRACE.KIM@example.com', 'Toronto'],
-          ['  hiro tanaka ', 'Hiro.Tanaka@Example.com', 'MONTREAL'],
-        ],
-        fmt: { I1: { fill: '#fff4cc' } },
-      }],
-    },
-    checks: [
-      { label: 'Names are trimmed and in Proper Case', test: sheetCheck(({ val }) => ['Alice Smith', 'Bob Jones', 'Carla Diaz', 'Dev Patel', 'Erin O\'Neil', 'Frank Li', 'Grace Kim', 'Hiro Tanaka'].every((n, i) => val('Contacts', 'D' + (i + 2)) === n)) },
-      { label: 'Emails are trimmed and lower case', test: sheetCheck(({ val }) => rows(2, 9).every(r => val('Contacts', 'E' + r) === String(val('Contacts', 'B' + r)).trim().toLowerCase())) },
-      { label: 'Cities are trimmed and in Proper Case', test: sheetCheck(({ val }) => rows(2, 9).every(r => { const c = String(val('Contacts', 'C' + r)).trim().toLowerCase(); return val('Contacts', 'F' + r) === c[0].toUpperCase() + c.slice(1); })) },
-      { label: 'Clean columns are formulas', test: sheetCheck(({ raw }) => cellsIn(2, 9, ['D', 'E', 'F']).every(ref => isFormula(raw('Contacts', ref)))) },
-      { label: 'I1 counts 4 Toronto contacts with a formula', test: sheetCheck(({ val, raw }) => isFormula(raw('Contacts', 'I1')) && val('Contacts', 'I1') === 4) },
-    ],
-  },
-  {
-    id: 'excel-analyze-staff', kind: 'analyze', app: 'Excel', title: 'Answer Questions About Staff Data', book: 'Staff Directory',
-    goal: 'HR has five questions about the staff table (A1:E13). Answer each one in the yellow cells H2:H6 with a formula, so the answers update when the data changes: the average Engineering salary, how many people are rated 4 or higher, who is paid the most, the median salary, and how many Sales staff started before 2020.',
-    setup: {
-      sheets: [{
-        name: 'Staff',
-        colW: { A: 80, B: 104, C: 80, D: 76, E: 60, F: 24, G: 270, H: 110 },
-        rows: [
-          ['Name', 'Department', 'Salary', 'Start year', 'Rating', '', 'Question', 'Answer'],
-          ['Avery', 'Engineering', 98000, 2018, 4, '', 'Average Engineering salary'],
-          ['Blake', 'Sales', 64000, 2021, 3, '', 'Staff rated 4 or higher'],
-          ['Casey', 'Engineering', 105000, 2016, 5, '', 'Highest-paid person'],
-          ['Devon', 'Marketing', 71000, 2019, 4, '', 'Median salary'],
-          ['Emery', 'Sales', 69000, 2017, 4, '', 'Sales staff who started before 2020'],
-          ['Finley', 'Engineering', 87000, 2022, 3], ['Gray', 'Support', 52000, 2020, 2], ['Harper', 'Sales', 72000, 2019, 5],
-          ['Indy', 'Marketing', 66000, 2023, 3], ['Jules', 'Engineering', 112000, 2015, 4], ['Kai', 'Support', 55000, 2018, 3], ['Lane', 'Sales', 61000, 2022, 4],
-        ],
-        fmt: Object.fromEntries(rows(2, 6).map(r => ['H' + r, { fill: '#fff4cc' }])),
-      }],
-    },
-    checks: (() => {
-      const data = val => rows(2, 13).map(r => ({ name: val('Staff', 'A' + r), dept: val('Staff', 'B' + r), pay: val('Staff', 'C' + r), year: val('Staff', 'D' + r), rating: val('Staff', 'E' + r) }));
-      const answer = (cell, label, expected, cmp = near) => ({ label, test: sheetCheck(({ val, raw }) => isFormula(raw('Staff', cell)) && cmp(val('Staff', cell), expected(data(val)))) });
-      return [
-        answer('H2', 'H2: average Engineering salary', d => { const e = d.filter(x => x.dept === 'Engineering'); return e.reduce((s, x) => s + x.pay, 0) / e.length; }),
-        answer('H3', 'H3: number of staff rated 4 or higher', d => d.filter(x => x.rating >= 4).length),
-        answer('H4', 'H4: name of the highest-paid person', d => d.reduce((a, b) => (b.pay > a.pay ? b : a)).name, textEq),
-        answer('H5', 'H5: median salary', d => { const s = d.map(x => x.pay).sort((a, b) => a - b); return (s[5] + s[6]) / 2; }),
-        answer('H6', 'H6: Sales staff who started before 2020', d => d.filter(x => x.dept === 'Sales' && x.year < 2020).length),
-      ];
-    })(),
-  },
-  {
-    id: 'excel-present-report', kind: 'present', app: 'Excel', title: 'Prepare a Report for Leadership', book: 'Monthly P&L',
-    goal: 'Get the monthly report ready for the leadership meeting. Calculate Profit (Revenue − Costs) and Margin (Profit ÷ Revenue) for every month, and fill the Total row (row 14) — its margin must come from the totals, not an average of the months. Format Revenue, Costs and Profit as currency and Margin as a percentage, make the Total row bold, and add a line chart of Revenue and Profit by month.',
-    setup: {
-      sheets: [{
-        name: 'Report',
-        colW: { A: 70, B: 100, C: 100, D: 100, E: 80 },
-        rows: [
-          ['Month', 'Revenue', 'Costs', 'Profit', 'Margin'],
-          ...[['Jan', 42000, 31500], ['Feb', 39800, 30900], ['Mar', 45600, 33100], ['Apr', 47200, 34800], ['May', 51300, 36200], ['Jun', 49900, 35700],
-            ['Jul', 46100, 34900], ['Aug', 44800, 34100], ['Sep', 50200, 35600], ['Oct', 53800, 37400], ['Nov', 58600, 40300], ['Dec', 61900, 42800]],
-          ['Total'],
-        ],
-      }],
-    },
-    checks: [
-      { label: 'Profit and Margin are calculated for every month', test: sheetCheck(({ val, raw }) => rows(2, 13).every(r => {
-        const rev = val('Report', 'B' + r), cost = val('Report', 'C' + r);
-        return isFormula(raw('Report', 'D' + r)) && isFormula(raw('Report', 'E' + r)) && near(val('Report', 'D' + r), rev - cost) && near(val('Report', 'E' + r), (rev - cost) / rev, 0.0005);
-      })) },
-      { label: 'Total row sums the months; margin comes from the totals', test: sheetCheck(({ val }) => {
-        const sum = c => rows(2, 13).reduce((s, r) => s + val('Report', c + r), 0);
-        return near(val('Report', 'B14'), sum('B')) && near(val('Report', 'C14'), sum('C')) && near(val('Report', 'D14'), sum('B') - sum('C')) && near(val('Report', 'E14'), (sum('B') - sum('C')) / sum('B'), 0.0005);
-      }) },
-      { label: 'Revenue, Costs and Profit formatted as currency', test: app => cellsIn(2, 14, ['B', 'C', 'D']).every(ref => fmtOf(app, 'Report', ref).num === 'currency') },
-      { label: 'Margin formatted as a percentage', test: app => cellsIn(2, 14, ['E']).every(ref => fmtOf(app, 'Report', ref).num === 'percent') },
-      { label: 'Total row is bold', test: app => ['A', 'B', 'C', 'D', 'E'].every(c => fmtOf(app, 'Report', c + '14').bold) },
-      { label: 'Line chart of Revenue and Profit by month', test: app => app.q.charts().some(ch => {
-        if (ch.type !== 'line') return false;
-        const s = app.q.chartSeries(ch);
-        return s && s.categories.length === 12 && s.categories[0] === 'Jan' && ['Revenue', 'Profit'].every(n => s.series.some(x => x.name === n && x.values.some(v => v > 0)));
-      }) },
-    ],
-  },
-  {
-    id: 'excel-loan', kind: 'build', app: 'Excel', title: 'Loan Repayment Schedule', book: 'Car Loan',
-    goal: 'Build a repayment schedule for this loan. In B4 calculate the monthly payment with PMT so it shows as a positive amount. Then fill the 24-month schedule in rows 7–30: the first opening balance is the loan amount; each month\'s interest is the opening balance × the annual rate ÷ 12; principal is the payment − interest; closing balance is opening − principal; and each month opens with the previous month\'s closing balance. Month 24 should close at 0.',
-    setup: {
-      sheets: [{
-        name: 'Loan',
-        headerRow: false,
-        colW: { A: 120, B: 120, C: 100, D: 100, E: 120 },
-        rows: [
-          ['Loan amount', 25000], ['Annual rate', 0.06], ['Years', 2], ['Monthly payment', ''], [],
-          ['Month', 'Opening balance', 'Interest', 'Principal', 'Closing balance'],
-          ...rows(1, 24).map(m => [m]),
-        ],
-        fmt: {
-          A1: { bold: true }, A2: { bold: true }, A3: { bold: true }, A4: { bold: true }, B1: { num: 'currency' }, B2: { num: 'percent', decimals: 1 }, B4: { num: 'currency', fill: '#fff4cc' },
-          ...Object.fromEntries(['A', 'B', 'C', 'D', 'E'].map(c => [c + '6', { bold: true, fill: '#e2efe7' }])),
-        },
-      }],
-    },
-    checks: (() => {
-      const pmt = val => { const r = val('Loan', 'B2') / 12, n = val('Loan', 'B3') * 12, p = val('Loan', 'B1'); return r * p / (1 - (1 + r) ** -n); };
-      return [
-        { label: 'B4 shows the monthly payment from PMT', test: sheetCheck(({ val, raw }) => functionsUsed(raw('Loan', 'B4')).includes('PMT') && near(val('Loan', 'B4'), pmt(val), 0.02)) },
-        { label: 'Interest uses the locked annual rate every month', test: sheetCheck(({ val, raw }) => rows(7, 30).every(r => refsUsed(raw('Loan', 'C' + r)).includes('B2') && typeof val('Loan', 'B' + r) === 'number' && near(val('Loan', 'C' + r), val('Loan', 'B' + r) * val('Loan', 'B2') / 12, 0.02))) },
-        { label: 'Balances roll forward month to month', test: sheetCheck(({ val, raw }) => isFormula(raw('Loan', 'B7')) && near(val('Loan', 'B7'), val('Loan', 'B1')) && rows(7, 30).every(r =>
-          near(val('Loan', 'D' + r), val('Loan', 'B4') - val('Loan', 'C' + r), 0.02) && near(val('Loan', 'E' + r), val('Loan', 'B' + r) - val('Loan', 'D' + r), 0.02) && (r === 7 || (isFormula(raw('Loan', 'B' + r)) && near(val('Loan', 'B' + r), val('Loan', 'E' + (r - 1)), 0.02))))) },
-        { label: 'The loan is paid off after 24 months', test: sheetCheck(({ val }) => near(val('Loan', 'E30'), 0, 0.05) && near(val('Loan', 'B30'), val('Loan', 'D30'), 0.05)) },
-      ];
-    })(),
-  },
-  {
-    id: 'excel-modify-tracker', kind: 'modify', app: 'Excel', title: 'Add a Month to the Sales Tracker', book: 'Regional Tracker',
-    goal: 'April\'s numbers have arrived on the April sheet, in a different order. Bring them into column E of the Tracker with a lookup, update the Total column so it includes April, add Growth in column G as April vs March ((Apr − Mar) ÷ Mar) formatted as a percentage, and finally sort the regions by Total, highest first.',
-    setup: {
-      sheets: [
-        {
-          name: 'Tracker',
-          colW: { A: 90, B: 76, C: 76, D: 76, E: 76, F: 86, G: 80 },
-          rows: [
-            ['Region', 'Jan', 'Feb', 'Mar', 'Apr', 'Total', 'Growth'],
-            ['North', 1200, 1450, 1320, '', '=SUM(B2:D2)'], ['South', 980, 1100, 1250, '', '=SUM(B3:D3)'], ['East', 1560, 1420, 1670, '', '=SUM(B4:D4)'],
-            ['West', 1120, 1280, 1190, '', '=SUM(B5:D5)'], ['Central', 1390, 1510, 1460, '', '=SUM(B6:D6)'],
-          ],
-        },
-        { name: 'April', colW: { A: 90, B: 90 }, rows: [['Region', 'April sales'], ['West', 1400], ['East', 1820], ['Central', 1300], ['North', 1510], ['South', 1190]] },
-      ],
-    },
-    checks: (() => {
-      const JAN = { North: 1200, South: 980, East: 1560, West: 1120, Central: 1390 };
-      const APR = { West: 1400, East: 1820, Central: 1300, North: 1510, South: 1190 };
-      return [
-        { label: 'April figures looked up from the April sheet', test: sheetCheck(({ val, raw }) => rows(2, 6).every(r => near(val('Tracker', 'E' + r), APR[val('Tracker', 'A' + r)]) && /april!/i.test(raw('Tracker', 'E' + r)))) },
-        { label: 'Totals include January to April', test: sheetCheck(({ val, raw }) => rows(2, 6).every(r => isFormula(raw('Tracker', 'F' + r)) && typeof val('Tracker', 'E' + r) === 'number' && near(val('Tracker', 'F' + r), ['B', 'C', 'D', 'E'].reduce((s, c) => s + val('Tracker', c + r), 0)))) },
-        { label: 'Growth vs March is right and shown as a percentage', test: app => rows(2, 6).every(r => {
-          const v = c => sheetVal(app, 'Tracker', c + r);
-          return typeof v('E') === 'number' && near(v('G'), (v('E') - v('D')) / v('D'), 0.0005) && fmtOf(app, 'Tracker', 'G' + r).num === 'percent';
-        }) },
-        { label: 'Regions sorted by Total, highest first, rows intact', test: sheetCheck(({ val }) => {
-          const t = rows(2, 6).map(r => val('Tracker', 'F' + r));
-          return rows(2, 6).every(r => val('Tracker', 'B' + r) === JAN[val('Tracker', 'A' + r)] && typeof val('Tracker', 'E' + r) === 'number') && t.every((x, i) => i === 0 || t[i - 1] >= x);
-        }) },
-      ];
-    })(),
-  },
-
-  // ============================================================== Figma
-  {
-    id: 'figma-poster', kind: 'build', app: 'Figma', title: 'Community Event Poster', book: 'Community Poster',
-    goal: 'Design an event poster in a frame at least 300 × 400. Add a headline text of 32 px or larger centered horizontally in the frame, at least two graphic shapes, and a coordinated palette of three or more fill colors.',
-    setup: { nodes: [] },
-    checks: [
-      { label: 'Poster frame at least 300 × 400', test: app => topFrames(app).some(f => f.w >= 299 && f.h >= 399) },
-      { label: 'Headline of 32 px or larger in the frame', test: app => topFrames(app).some(f => D(app).descendants(f).some(t => t.type === 'text' && t.fontSize >= 32)) },
-      { label: 'At least two graphic shapes in the frame', test: app => topFrames(app).some(f => shapesIn(app, f).length >= 2) },
-      { label: 'Palette of three or more fill colors', test: app => topFrames(app).some(f => new Set([f, ...D(app).descendants(f)].filter(n => n.fill && n.fillType !== 'image' && n.type !== 'group' && n.fill.toLowerCase() !== '#d9d9d9').map(n => n.fill.toLowerCase().slice(0, 7))).size >= 3) },
-      { label: 'Headline centered horizontally', test: app => topFrames(app).some(f => D(app).descendants(f).some(t => t.type === 'text' && t.fontSize >= 32 && Math.abs(t.x + t.w / 2 - (f.x + f.w / 2)) <= 3)) },
-    ],
-  },
-  {
-    id: 'figma-potion', kind: 'build', app: 'Figma', title: 'Potion Bottle', book: 'Potion Bottle',
-    goal: 'Inside a frame, build a potion bottle from at least three geometric shapes (for example an ellipse body, a rectangle neck and a cork). Draw a vector path with the Pen tool for a detail like the liquid line, then group the bottle parts and center-align them horizontally.',
-    setup: { nodes: [] },
-    checks: [
-      { label: 'Frame with three or more geometric shapes', test: app => containersOf(app).some(f => D(app).descendants(f).filter(n => n.type === 'rect' || n.type === 'ellipse').length >= 3) },
-      { label: 'Vector path with three or more points in the frame', test: app => containersOf(app).some(f => D(app).descendants(f).some(n => n.type === 'path' && n.points.length >= 3)) },
-      { label: 'Bottle parts grouped', test: app => D(app).nodes().some(g => g.type === 'group' && g.parent && D(app).descendants(g).filter(n => n.type !== 'group').length >= 3) },
-      { label: 'Parts center-aligned in the group', test: app => D(app).nodes().some(g => {
-        if (g.type !== 'group') return false;
-        const parts = D(app).kids(g).filter(n => n.type === 'rect' || n.type === 'ellipse');
-        if (parts.length < 2) return false;
-        const cx = parts.map(n => n.x + n.w / 2);
-        return Math.max(...cx) - Math.min(...cx) <= 2;
-      }) },
-    ],
-  },
-  {
-    id: 'figma-loading', kind: 'build', app: 'Figma', title: 'Loading Animation', book: 'Loading Spinner',
-    goal: 'Make a looping loading animation: build a component from at least three ellipses, add a second variant where the dots change (position, size or opacity), connect the variants with After delay interactions using Smart animate, and loop back to the first variant.',
-    setup: { nodes: [] },
-    checks: [
-      { label: 'Component with three or more ellipses', test: app => D(app).nodes().some(c => c.type === 'component' && D(app).descendants(c).filter(n => n.type === 'ellipse').length >= 3) },
-      { label: 'Two or more variants that differ', test: app => D(app).nodes().some(set => {
-        if (set.type !== 'set') return false;
-        const vs = D(app).kids(set);
-        if (vs.length < 2) return false;
-        const sig = v => D(app).descendants(v).filter(n => n.type === 'ellipse').map(n => [n.name, Math.round(n.x - v.x), Math.round(n.y - v.y), Math.round(n.w), Math.round(n.opacity * 100), n.fill].join()).sort().join('|');
-        return new Set(vs.map(sig)).size >= 2;
-      }) },
-      { label: 'After delay → Smart animate between variants', test: app => D(app).nodes().some(v => v.type === 'component' && v.interactions.some(i => i.trigger === 'after_delay' && i.animation === 'smart_animate' && D(app).node(i.target)?.parent === v.parent && v.parent)) },
-      { label: 'Animation loops back to the start', test: app => {
-        const nodes = D(app).nodes().filter(v => v.type === 'component' && v.parent && D(app).node(v.parent)?.type === 'set');
-        return nodes.some(start => {
-          const seen = new Set();
-          let cur = start;
-          while (cur && !seen.has(cur.id)) {
-            seen.add(cur.id);
-            const it = cur.interactions.find(i => i.trigger === 'after_delay');
-            cur = it && D(app).node(it.target);
-            if (cur && cur.id === start.id) return seen.size >= 2;
-          }
-          return false;
-        });
-      } },
-    ],
-  },
-  {
-    id: 'figma-card', kind: 'modify', app: 'Figma', title: 'Responsive Card', book: 'Podcast Card',
-    goal: 'Turn the loose podcast-card layers into a responsive card: wrap them in an Auto Layout frame, give the Cover rectangle an image fill, make at least one layer stretch with the card (Fill container), and turn the card into a component.',
-    setup: {
-      view: { x: -80, y: -60, zoom: 1 },
-      nodes: [
-        { type: 'rect', name: 'Cover', x: 120, y: 60, w: 260, h: 150, radius: 8 },
-        { type: 'text', name: 'Episode 08', text: 'PODCAST · EPISODE 08', x: 120, y: 226, fontSize: 11, fill: '#6b7a73' },
-        { type: 'text', name: 'Title', text: 'Designing for the everyday', x: 120, y: 246, fontSize: 20, fontWeight: 700, fill: '#203a33' },
-        { type: 'rect', name: 'Play button', x: 120, y: 284, w: 96, h: 32, radius: 16, fill: '#315c53' },
-      ],
-    },
-    checks: [
-      { label: 'Card layers are in an Auto Layout frame', test: app => containersOf(app).some(f => f.autoLayout && D(app).kids(f).filter(k => ['Cover', 'Episode 08', 'Title', 'Play button'].includes(k.name)).length >= 3) },
-      { label: 'Cover uses an image fill', test: app => D(app).nodes().some(n => n.name === 'Cover' && n.fillType === 'image') },
-      { label: 'A layer stretches with the card', test: app => D(app).nodes().some(n => {
-        const p = n.parent && D(app).node(n.parent);
-        return p && ((p.autoLayout && n.sizing === 'fill') || (!p.autoLayout && ['leftright', 'scale'].includes(n.constraints?.h)));
-      }) },
-      { label: 'The card is a component', test: app => D(app).nodes().some(c => c.type === 'component' && (c.autoLayout || D(app).descendants(c).some(d => d.autoLayout)) && D(app).descendants(c).some(d => d.name === 'Cover')) },
-    ],
-  },
-  {
-    id: 'figma-vase', kind: 'build', app: 'Figma', title: 'Flower Vase', book: 'Flower Vase',
-    goal: 'In a frame, illustrate a glass vase with a flower: make the vase shape semi-transparent (80% opacity or less), arrange at least five matching petals around a center, and draw at least two curved stems with the Pen tool.',
-    setup: { nodes: [] },
-    checks: [
-      { label: 'Semi-transparent vase (≤ 80% opacity)', test: app => D(app).nodes().some(n => ['rect', 'ellipse', 'path'].includes(n.type) && n.opacity <= 0.8 && n.w * n.h >= 2500) },
-      { label: 'Five or more petals around a center', test: app => {
-        const ells = D(app).nodes().filter(n => n.type === 'ellipse');
-        const groups = new Map();
-        for (const e of ells) { const k = Math.round(e.w / 3) + 'x' + Math.round(e.h / 3); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
-        return [...groups.values()].some(g => {
-          if (g.length < 5) return false;
-          const cx = g.reduce((s, e) => s + e.x + e.w / 2, 0) / g.length, cy = g.reduce((s, e) => s + e.y + e.h / 2, 0) / g.length;
-          const d = g.map(e => Math.hypot(e.x + e.w / 2 - cx, e.y + e.h / 2 - cy));
-          const mean = d.reduce((a, b) => a + b, 0) / d.length;
-          const angles = new Set(g.map(e => Math.round(Math.atan2(e.y + e.h / 2 - cy, e.x + e.w / 2 - cx) / (Math.PI / 12))));
-          return mean > 4 && d.every(x => Math.abs(x - mean) <= mean * 0.35) && angles.size >= 5;
-        });
-      } },
-      { label: 'Two or more curved stems', test: app => D(app).nodes().filter(isCurved).length >= 2 },
-      { label: 'Illustration sits in a frame', test: app => topFrames(app).some(f => { const d = D(app).descendants(f); return d.some(isCurved) && d.filter(n => n.type === 'ellipse').length >= 5; }) },
-    ],
-  },
-  {
-    id: 'figma-fix-buttons', kind: 'fix', app: 'Figma', title: 'Fix Inconsistent Buttons', book: 'Toolbar Buttons',
-    goal: 'The three buttons in the Toolbar frame (Save, Share and Export) were nudged by hand and no longer match. Make them consistent: all exactly 120 × 40, all the same blue as Save (#0D99FF), top edges aligned, and equal spacing between them. Keep them inside the Toolbar frame.',
-    setup: {
-      nodes: [{
-        type: 'frame', name: 'Toolbar', x: 0, y: 0, w: 520, h: 120, fill: '#ffffff', children: [
-          { type: 'rect', name: 'Save', x: 24, y: 40, w: 120, h: 40, radius: 8, fill: '#0d99ff' },
-          { type: 'rect', name: 'Share', x: 160, y: 46, w: 104, h: 36, radius: 8, fill: '#0b8de6' },
-          { type: 'rect', name: 'Export', x: 300, y: 38, w: 128, h: 44, radius: 8, fill: '#0d99ff' },
-        ],
-      }],
-    },
-    checks: (() => {
-      const buttons = app => {
-        const bar = byLayerName(app, 'Toolbar').find(n => n.type === 'frame');
-        const list = bar && ['Save', 'Share', 'Export'].map(n => byLayerName(app, n, bar)[0]);
-        return list && list.every(Boolean) ? list : null;
-      };
-      return [
-        { label: 'All three buttons are 120 × 40', test: app => buttons(app)?.every(b => Math.abs(b.w - 120) <= 0.5 && Math.abs(b.h - 40) <= 0.5) },
-        { label: 'All buttons use #0D99FF', test: app => buttons(app)?.every(b => b.fill?.toLowerCase().slice(0, 7) === '#0d99ff' && b.fillType !== 'image') },
-        { label: 'Top edges aligned', test: app => { const b = buttons(app); return !!b && Math.max(...b.map(x => x.y)) - Math.min(...b.map(x => x.y)) <= 0.5; } },
-        { label: 'Equal spacing between the buttons', test: app => {
-          const b = buttons(app)?.slice().sort((p, q) => p.x - q.x);
-          if (!b) return false;
-          const gaps = [b[1].x - (b[0].x + b[0].w), b[2].x - (b[1].x + b[1].w)];
-          return gaps.every(g => g > 0) && Math.abs(gaps[0] - gaps[1]) <= 1;
-        } },
-      ];
-    })(),
-  },
-  {
-    id: 'figma-fix-header', kind: 'fix', app: 'Figma', title: 'Fix a Header That Breaks When Resized', book: 'Responsive Header',
-    goal: 'The Header frame breaks when it gets wider: the Menu button drifts away from the right edge and the Search bar doesn\'t grow. Fix the constraints so Logo stays pinned to the left, Menu stays pinned to the right, and Search stretches with the frame (Left & right). Then resize the Header to 800 wide to check that the layout holds.',
-    setup: {
-      nodes: [{
-        type: 'frame', name: 'Header', x: 0, y: 0, w: 400, h: 64, fill: '#ffffff', children: [
-          { type: 'rect', name: 'Logo', x: 16, y: 16, w: 32, h: 32, radius: 6, fill: '#315c53' },
-          { type: 'rect', name: 'Search', x: 64, y: 16, w: 272, h: 32, radius: 16, fill: '#eeeeee' },
-          { type: 'rect', name: 'Menu', x: 352, y: 16, w: 32, h: 32, radius: 6, fill: '#1e1e1e' },
-        ],
-      }],
-    },
-    checks: (() => {
-      const part = (app, name) => { const h = byLayerName(app, 'Header').find(n => n.type === 'frame'); return h && { h, n: byLayerName(app, name, h)[0] }; };
-      return [
-        { label: 'Menu is constrained to the right', test: app => part(app, 'Menu')?.n?.constraints.h === 'right' },
-        { label: 'Search stretches left & right', test: app => ['leftright', 'scale'].includes(part(app, 'Search')?.n?.constraints.h) },
-        { label: 'At 800 wide the layout holds', test: app => {
-          const m = part(app, 'Menu'), s = part(app, 'Search'), l = part(app, 'Logo');
-          if (!m?.n || !s?.n || !l?.n) return false;
-          const H = m.h;
-          return Math.abs(H.w - 800) <= 2 && Math.abs(H.x + H.w - (m.n.x + m.n.w) - 16) <= 1.5 && Math.abs(l.n.x - H.x - 16) <= 1.5 && s.n.w >= 600 && m.n.w === 32;
-        } },
-      ];
-    })(),
-  },
-  {
-    id: 'figma-dark-mode', kind: 'modify', app: 'Figma', title: 'Make a Dark-Mode Variant', book: 'Summary Card',
-    goal: 'Create a dark-mode version of the Light card: duplicate the frame, name the copy "Dark", give it a dark background, and make every text layer in it light so it stays readable. Keep the original Light card unchanged, and place the two cards side by side without overlapping.',
-    setup: {
-      nodes: [{
-        type: 'frame', name: 'Light', x: 0, y: 0, w: 360, h: 220, fill: '#ffffff', radius: 12, children: [
-          { type: 'text', name: 'Heading', text: 'Weekly summary', x: 24, y: 24, fontSize: 22, fontWeight: 700, fill: '#1e1e1e' },
-          { type: 'text', name: 'Body', text: 'You completed 12 tasks this week.', x: 24, y: 64, fontSize: 14, fill: '#444444' },
-          { type: 'text', name: 'Caption', text: '3 more than last week', x: 24, y: 88, fontSize: 12, fill: '#6b7a73' },
-          { type: 'rect', name: 'Button', x: 24, y: 150, w: 140, h: 40, radius: 8, fill: '#0d99ff' },
-        ],
-      }],
-    },
-    checks: (() => {
-      const card = (app, name) => topFrames(app).find(f => f.name.trim().toLowerCase() === name.toLowerCase());
-      const texts = (app, f) => D(app).descendants(f).filter(n => n.type === 'text');
-      return [
-        { label: 'A "Dark" copy with the same layers', test: app => { const d = card(app, 'Dark'); return !!d && ['Heading', 'Body', 'Caption', 'Button'].every(n => byLayerName(app, n, d).length); } },
-        { label: 'Dark card has a dark background', test: app => { const d = card(app, 'Dark'); return !!d && luminance(d.fill) < 0.05; } },
-        { label: 'Every text in the Dark card is light', test: app => { const d = card(app, 'Dark'); return !!d && texts(app, d).length >= 3 && texts(app, d).every(t => luminance(t.fill) > 0.5); } },
-        { label: 'Light card unchanged; cards don\'t overlap', test: app => {
-          const l = card(app, 'Light'), d = card(app, 'Dark');
-          return !!l && !!d && luminance(l.fill) > 0.9 && texts(app, l).every(t => luminance(t.fill) < 0.2) && !overlaps(l, d);
-        } },
-      ];
-    })(),
-  },
-  {
-    id: 'figma-cleanup-layers', kind: 'cleanup', app: 'Figma', title: 'Organize a Messy Layers Panel', book: 'Profile Header',
-    goal: 'This profile header is a mess of default-named loose layers. Clean it up: delete the two stray layers that aren\'t part of the design (an invisible ellipse and a tiny rectangle far off to the side), give every remaining layer a descriptive name (no default names like "Rectangle 3"), group the avatar with the name and role text into a group called "Identity", and put everything in a frame called "Profile header".',
-    setup: {
-      view: { x: -60, y: -60, zoom: 1 },
-      nodes: [
-        { type: 'rect', name: 'Rectangle 3', x: 0, y: 0, w: 400, h: 110, fill: '#9ec5b8' },
-        { type: 'ellipse', name: 'Ellipse 7', x: 24, y: 70, w: 80, h: 80, fill: '#315c53' },
-        { type: 'text', name: 'Text 2', text: 'Jordan Rivera', x: 120, y: 118, fontSize: 20, fontWeight: 700, fill: '#203a33' },
-        { type: 'text', name: 'Text 5', text: 'Product designer · Lisbon', x: 120, y: 146, fontSize: 13, fill: '#6b7a73' },
-        { type: 'ellipse', name: 'Ellipse 9', x: 340, y: 20, w: 30, h: 30, opacity: 0, fill: '#ffffff' },
-        { type: 'rect', name: 'Rectangle 12', x: 760, y: 420, w: 1, h: 1, fill: '#d9d9d9' },
-      ],
-    },
-    checks: [
-      { label: 'Stray layers deleted', test: app => D(app).nodes().length >= 4 && !D(app).nodes().some(n => n.opacity === 0 || (n.type !== 'text' && n.w * n.h < 4)) },
-      { label: 'No default layer names left', test: app => D(app).nodes().length >= 4 && !D(app).nodes().some(n => DEFAULT_NAME.test(n.name.trim())) },
-      { label: '"Identity" group holds the avatar, name and role', test: app => D(app).nodes().some(g => g.type === 'group' && g.name.trim().toLowerCase() === 'identity' && D(app).descendants(g).some(n => n.type === 'ellipse' && n.w === 80) && D(app).descendants(g).filter(n => n.type === 'text').length >= 2) },
-      { label: 'Everything is inside a "Profile header" frame', test: app => {
-        const f = D(app).nodes().find(n => (n.type === 'frame' || n.type === 'component') && n.name.trim().toLowerCase() === 'profile header');
-        if (!f || f.parent) return false;
-        const inF = D(app).descendants(f);
-        return D(app).nodes().filter(n => n.type !== 'group' && n !== f).every(n => inF.includes(n));
-      } },
-    ],
-  },
-  {
-    id: 'figma-login', kind: 'build', app: 'Figma', title: 'Mobile Login Screen', book: 'Login Screen',
-    goal: 'Design a mobile login screen in a 375 × 812 frame. Add a title of 28 px or larger at the top, then an email field and a password field below it: two rectangles of the same size, at least 280 wide and 40–56 tall, with their left edges aligned. Below the fields add a Log in button: a rectangle exactly as wide as the fields, left-aligned with them, with a colored fill. Keep at least 16 px of margin on both sides.',
-    setup: { nodes: [] },
-    checks: (() => {
-      const phone = app => topFrames(app).find(f => Math.abs(f.w - 375) <= 1 && Math.abs(f.h - 812) <= 1);
-      const parts = app => {
-        const f = phone(app);
-        if (!f) return null;
-        const rects = D(app).descendants(f).filter(n => n.type === 'rect' && n.w >= 280 && n.h >= 40 && n.h <= 64).sort((a, b) => a.y - b.y);
-        if (rects.length < 3) return null;
-        const button = rects[rects.length - 1], fields = rects.slice(0, -1);
-        return { f, fields, button };
-      };
-      const neutral = c => !c || ['#d9d9d9', '#ffffff', '#fff', '#eeeeee', '#f5f5f5'].includes(c.toLowerCase().slice(0, 7));
-      return [
-        { label: '375 × 812 phone frame', test: app => !!phone(app) },
-        { label: 'Two matching, left-aligned input fields', test: app => {
-          const p = parts(app);
-          return !!p && p.fields.length >= 2 && p.fields.every(x => x.h <= 56 && Math.abs(x.w - p.fields[0].w) <= 1 && Math.abs(x.h - p.fields[0].h) <= 1 && Math.abs(x.x - p.fields[0].x) <= 1);
-        } },
-        { label: 'Colored button as wide as the fields, below them', test: app => {
-          const p = parts(app);
-          if (!p) return false;
-          const last = p.fields[p.fields.length - 1];
-          return Math.abs(p.button.w - p.fields[0].w) <= 1 && Math.abs(p.button.x - p.fields[0].x) <= 1 && p.button.y >= last.y + last.h && p.button.fillType !== 'image' && !neutral(p.button.fill) && p.button.fill !== last.fill;
-        } },
-        { label: 'Title of 28 px or larger above the fields', test: app => {
-          const p = parts(app);
-          return !!p && D(app).descendants(p.f).some(t => t.type === 'text' && t.fontSize >= 28 && t.y + t.h <= p.fields[0].y);
-        } },
-        { label: 'At least 16 px side margins', test: app => { const p = parts(app); return !!p && [...p.fields, p.button].every(x => x.x >= p.f.x + 16 - 0.5 && x.x + x.w <= p.f.x + p.f.w - 16 + 0.5); } },
-      ];
-    })(),
-  },
-  {
-    id: 'figma-onboarding', kind: 'build', app: 'Figma', title: 'Click-Through Onboarding Prototype', book: 'Onboarding Flow',
-    goal: 'Prototype a three-screen onboarding flow. Make three frames named Step 1, Step 2 and Step 3, each with a heading text. In the Prototype tab, add On click interactions so Step 1 goes to Step 2 and Step 2 goes to Step 3, each with a Dissolve or Smart animate transition, and make Step 3 go back to Step 1 on click so the flow can restart. Then preview it.',
-    setup: { nodes: [] },
-    checks: (() => {
-      const step = (app, k) => topFrames(app).find(f => f.name.trim().toLowerCase() === 'step ' + k);
-      const link = (app, a, b, animated) => {
-        const fa = step(app, a), fb = step(app, b);
-        return !!fa && !!fb && fa.interactions.some(i => i.trigger === 'click' && i.target === fb.id && (!animated || i.animation !== 'instant'));
-      };
-      return [
-        { label: 'Frames Step 1–3, each with a heading', test: app => [1, 2, 3].every(k => { const f = step(app, k); return f && D(app).descendants(f).some(t => t.type === 'text' && t.fontSize >= 18); }) },
-        { label: 'Step 1 → Step 2 → Step 3 on click', test: app => link(app, 1, 2) && link(app, 2, 3) },
-        { label: 'Transitions are animated', test: app => link(app, 1, 2, true) && link(app, 2, 3, true) },
-        { label: 'Step 3 returns to Step 1', test: app => link(app, 3, 1) },
-      ];
-    })(),
-  },
-
-  // ============================================================== Onshape
-  {
-    id: 'onshape-bracket', kind: 'build', app: 'Onshape', title: 'Saddle Bracket', book: 'Saddle Bracket',
-    goal: 'Model a pipe saddle bracket. On the Front plane sketch an 80 mm wide × 40 mm tall rectangle centered left-right on the origin with its bottom edge on the origin, and extrude it 30 mm. Cut a Ø40 mm semicircular notch centered on the middle of the bottom edge, then add two Ø8 mm mounting holes straight through the top.',
-    setup: { features: [] },
-    checks: [
-      { label: 'Profile sketched on Front and extruded', test: app => feats(app).some(f => f.type === 'extrude' && f.op !== 'remove' && sketchOf(app, f)?.plane === 'Front') && !!bboxSize(app) },
-      { label: 'Block is 80 × 30 × 40 mm', test: app => {
-        const st = solid(app).stats();
-        if (!st.bbox) return false;
-        const [x, y, z] = st.bbox.size;
-        return Math.abs(x - 80) <= 2 && Math.abs(y - 30) <= 2 && Math.abs(z - 40) <= 2;
-      } },
-      { label: 'Ø40 semicircular notch on the bottom edge', test: app => feats(app).some(f => {
-        if (f.type !== 'extrude' || f.op !== 'remove') return false;
-        const sk = sketchOf(app, f);
-        if (!sk?.entities.some(e => e.kind === 'circle' && Math.abs(e.r * 2 - 40) <= 1.5)) return false;
-        const fr = solid(app).removedFraction(f.id);
-        return fr > 0.3 && fr < 0.7;
-      }) },
-      { label: 'Two Ø8 mounting holes through the top', test: app => {
-        let holes = 0;
-        for (const f of feats(app)) {
-          if (f.type !== 'extrude' || f.op !== 'remove') continue;
-          const sk = sketchOf(app, f);
-          if (sk?.plane !== 'Top') continue;
-          const n = sk.entities.filter(e => e.kind === 'circle' && Math.abs(e.r * 2 - 8) <= 1).length;
-          if (n && solid(app).removedFraction(f.id) > 0.75) holes += n;
-          for (const p of feats(app)) if (p.type === 'pattern' && p.feature === f.id && n) holes += n * (p.count - 1);
-        }
-        return holes >= 2;
-      } },
-    ],
-  },
-  {
-    id: 'onshape-cam', kind: 'build', app: 'Onshape', title: 'Geneva Cam', book: 'Geneva Wheel',
-    goal: 'Model a Geneva wheel. Sketch a Ø80 mm circle centered on the origin on the Top plane and extrude it 10 mm. Cut one radial slot (a slot or rectangle about 8 mm wide) inward from the rim, then use a circular pattern around the vertical axis so there are at least four evenly spaced slots.',
-    setup: { features: [] },
-    checks: [
-      { label: 'Ø80 × 10 mm disk', test: app => {
-        const s = bboxSize(app);
-        return !!s && Math.abs(s[0] - 80) <= 2 && Math.abs(s[1] - 80) <= 2 && Math.abs(s[2] - 10) <= 1.5 && feats(app).some(f => f.type === 'extrude' && sketchOf(app, f)?.entities.some(e => e.kind === 'circle'));
-      } },
-      { label: 'Radial slot cut in from the rim', test: app => feats(app).some(f => {
-        if (f.type !== 'extrude' || f.op !== 'remove') return false;
-        if (!sketchOf(app, f)?.entities.some(e => e.kind === 'slot' || e.kind === 'rect')) return false;
-        const fr = solid(app).removedFraction(f.id);
-        return fr > 0.15 && fr < 0.97;
-      }) },
-      { label: 'Circular pattern makes 4+ slots', test: app => feats(app).some(p => {
-        if (p.type !== 'pattern' || p.count < 4 || p.axis !== 'Top') return false;
-        const target = feats(app).find(f => f.id === p.feature);
-        return target?.op === 'remove' && solid(app).removedFraction(p.id) > 0.1;
-      }) },
-    ],
-  },
-  {
-    id: 'onshape-hub', kind: 'build', app: 'Onshape', title: 'Hub', book: 'Wheel Hub',
-    goal: 'Model a hub by revolving its half-profile: on the Front plane sketch a 30 × 30 mm rectangle from 10 mm to 40 mm right of the origin, resting on the origin, and revolve it about the vertical axis (Ø80 outer, Ø20 bore, 30 mm tall). Then cut at least three curved (arc) slots through the hub around its center, using a circular pattern if you like.',
-    setup: { features: [] },
-    checks: [
-      { label: 'Revolved hub body', test: app => feats(app).some(f => f.type === 'revolve' && f.op !== 'remove') && !!bboxSize(app) },
-      { label: 'Ø80 outer, Ø20 bore, 30 mm tall', test: app => {
-        const s = bboxSize(app);
-        if (!s || Math.abs(s[0] - 80) > 2 || Math.abs(s[1] - 80) > 2 || Math.abs(s[2] - 30) > 1.5) return false;
-        const { inside } = solid(app);
-        const z = (solid(app).stats().bbox.lo[2] + solid(app).stats().bbox.hi[2]) / 2;
-        const ring = a => [11.5 * Math.cos(a), 11.5 * Math.sin(a), z];
-        return !inside([0, 0, z]) && !inside([8.5, 0, z]) && [0, 1, 2, 3, 4, 5].filter(k => inside(ring(k * Math.PI / 3 + 0.2))).length >= 4;
-      } },
-      { label: 'Three or more curved slots cut through', test: app => {
-        let slots = 0;
-        for (const f of feats(app)) {
-          if (f.type !== 'extrude' || f.op !== 'remove') continue;
-          const n = sketchOf(app, f)?.entities.filter(e => e.kind === 'arcslot').length || 0;
-          if (!n || solid(app).removedFraction(f.id) < 0.5) continue;
-          slots += n;
-          for (const p of feats(app)) if (p.type === 'pattern' && p.feature === f.id && solid(app).removedFraction(p.id) > 0.4) slots += n * (p.count - 1);
-        }
-        return slots >= 3;
-      } },
-    ],
-  },
-  {
-    id: 'onshape-plate', kind: 'build', app: 'Onshape', title: 'Mounting Plate', book: 'Mounting Plate',
-    goal: 'Model a mounting plate. On the Top plane sketch a 100 × 60 mm rectangle centered on the origin and extrude it 8 mm. Then cut a Ø30 mm hole through the center and four Ø6 mm holes through the corners, each 10 mm in from both edges.',
-    setup: { features: [] },
-    checks: [
-      { label: 'Plate is 100 × 60 × 8 mm', test: app => { const s = bboxSize(app); return !!s && Math.abs(s[0] - 100) <= 2.5 && Math.abs(s[1] - 60) <= 2 && Math.abs(s[2] - 8) <= 1; } },
-      { label: 'Plate is centered on the origin', test: app => !!bboxSize(app) && Math.abs(bboxSize(app)[0] - 100) <= 2.5 && centeredXY(app) },
-      { label: 'Ø30 hole through the center', test: app => throughHole(app, 0, 0, 30) && !inside(app, [13.5, 0, bbox(app).lo[2] + 4]) },
-      { label: 'Four Ø6 corner holes, 10 mm from the edges', test: app => [[-40, -20], [40, -20], [-40, 20], [40, 20]].every(([x, y]) => throughHole(app, x, y, 6) && !inside(app, [x + 2.5, y, bbox(app).lo[2] + 4])) },
-    ],
-  },
-  {
-    id: 'onshape-shaft', kind: 'build', app: 'Onshape', title: 'Stepped Shaft', book: 'Stepped Shaft',
-    goal: 'Model a stepped shaft by revolving a profile drawn with the Line tool. On the Front plane, sketch a closed outline of the shaft\'s right half, standing on the origin: Ø30 mm for the first 40 mm of height and Ø20 mm for the next 30 mm (70 mm tall in total). Revolve it about the vertical axis.',
-    setup: { features: [] },
-    checks: [
-      { label: 'Revolved from a sketch drawn with lines', test: app => feats(app).some(f => f.type === 'revolve' && f.op !== 'remove' && (sketchOf(app, f)?.entities.filter(e => e.kind === 'line').length || 0) >= 4) && !!bboxSize(app) },
-      { label: 'Shaft is 70 mm long and Ø30 at most', test: app => { const s = bboxSize(app); return !!s && Math.abs(s[2] - 70) <= 1.5 && Math.abs(s[0] - 30) <= 2 && Math.abs(s[1] - 30) <= 2 && Math.abs(bbox(app).lo[2]) <= 1.5; } },
-      { label: 'Ø30 section over the first 40 mm', test: app => ringSolid(app, 0, 0, 14, 20) && !inside(app, [16, 0, 20]) && ringSolid(app, 0, 0, 14, 4) },
-      { label: 'Ø20 section over the top 30 mm', test: app => ringSolid(app, 0, 0, 9, 55) && !inside(app, [11, 0, 55]) && !inside(app, [0, 11, 66]) },
-    ],
-  },
-  {
-    id: 'onshape-knob', kind: 'build', app: 'Onshape', title: 'Control Knob', book: 'Control Knob',
-    goal: 'Model a control knob. Start with a Ø40 × 15 mm disk on the Top plane, centered on the origin. Add a Ø16 mm boss 10 mm tall on top of the disk: sketch on a plane offset 15 mm from Top and extrude with Add. Finally cut eight evenly spaced grip notches around the rim: cut one Ø6 mm notch centered on the rim edge through the disk, then circular-pattern it to 8.',
-    setup: { features: [] },
-    checks: [
-      { label: 'Ø40 × 15 mm base disk', test: app => {
-        const b = bbox(app);
-        // Sample between the grip notches (which sit every 45° from +X).
-        const at = (r, deg, z) => [r * Math.cos(deg * Math.PI / 180), r * Math.sin(deg * Math.PI / 180), z];
-        return !!b && Math.abs(b.lo[2]) <= 1 && [22.5, 112.5, 202.5, 292.5].every(d => inside(app, at(18, d, 7.5)) && !inside(app, at(21.5, d, 7.5)) && !inside(app, at(18, d, 16)));
-      } },
-      { label: 'Ø16 boss on top, 25 mm overall', test: app => { const s = bboxSize(app); return !!s && Math.abs(s[2] - 25) <= 1.5 && ringSolid(app, 0, 0, 7, 20) && !inside(app, [9, 0, 20]) && !inside(app, [0, -9, 20]); } },
-      { label: 'Eight evenly spaced grip notches', test: app => {
-        if (!bbox(app)) return false;
-        const n = 360, hits = Array.from({ length: n }, (_, k) => inside(app, [19 * Math.cos(k * 2 * Math.PI / n), 19 * Math.sin(k * 2 * Math.PI / n), 7.5]));
-        let gaps = 0;
-        for (let k = 0; k < n; k++) if (!hits[k] && hits[(k + n - 1) % n]) gaps++;
-        return gaps >= 8 && hits.filter(Boolean).length > n * 0.5;
-      } },
-    ],
-  },
-  {
-    id: 'onshape-modify-bracket', kind: 'modify', app: 'Onshape', title: 'Apply a Design Change', book: 'Clamp Bracket',
-    goal: 'An engineering change order came in for this bracket: it must be 90 mm wide instead of 60 and stay centered on the origin, and its hole must grow from Ø8 to Ø12 mm. Make the change by editing the existing sketches (double-click a sketch in the Feature list, then change its dimensions) rather than remodelling the part, so the feature history stays intact.',
-    setup: {
-      features: [
-        { type: 'sketch', name: 'Sketch 1', plane: 'Front', offset: 0, entities: [{ id: 1001, kind: 'rect', x: -30, y: 0, w: 60, h: 30 }] },
-        { type: 'extrude', name: 'Extrude 1', sketch: 1, depth: 20, op: 'new', end: 'blind', flip: false },
-        { type: 'sketch', name: 'Sketch 2', plane: 'Front', offset: 0, entities: [{ id: 1002, kind: 'circle', cx: 0, cy: 15, r: 4 }] },
-        { type: 'extrude', name: 'Extrude 2', sketch: 3, depth: 10, op: 'remove', end: 'through', flip: false },
-      ],
-    },
-    checks: (() => {
-      const midY = app => { const b = bbox(app); return (b.lo[1] + b.hi[1]) / 2; };
-      return [
-        { label: 'Bracket is 90 mm wide and centered', test: app => { const b = bbox(app); return !!b && Math.abs(b.size[0] - 90) <= 2.5 && Math.abs(b.size[2] - 30) <= 1.5 && Math.abs(b.lo[0] + b.hi[0]) / 2 <= 2; } },
-        { label: 'Hole is Ø12 and goes through', test: app => {
-          const b = bbox(app);
-          if (!b) return false;
-          const y = midY(app);
-          return !inside(app, [5.4, y, 15]) && !inside(app, [0, b.lo[1] + 1, 15]) && !inside(app, [0, b.hi[1] - 1, 15]) && inside(app, [7.5, y, 15]) && inside(app, [0, y, 22.5]);
-        } },
-        { label: 'Changed by editing the original sketches', test: app => {
-          const f = feats(app);
-          const ex = f.filter(x => x.type === 'extrude');
-          const s1 = f.find(x => x.name === 'Sketch 1'), s2 = f.find(x => x.name === 'Sketch 2');
-          return ex.length === 2 && !!s1 && !!s2 && ex.some(x => x.sketch === s1.id && x.op === 'new') && ex.some(x => x.sketch === s2.id && x.op === 'remove')
-            && s1.entities.some(e => e.kind === 'rect' && Math.abs(e.w - 90) <= 0.5) && s2.entities.some(e => e.kind === 'circle' && Math.abs(e.r - 6) <= 0.25);
-        } },
-      ];
-    })(),
-  },
-  {
-    id: 'onshape-fix-plate', kind: 'fix', app: 'Onshape', title: 'Fix a Faulty Cover Plate', book: 'Cover Plate',
-    goal: 'This cover plate was modeled with two mistakes. The 80 × 50 × 10 mm plate should be centered on the origin but isn\'t, and the four Ø6 mm holes are only 4 mm deep instead of going all the way through. Fix both: center the plate by editing its sketch, and recut the holes with the Through all end type so they stay through even if the plate gets thicker.',
-    setup: {
-      features: [
-        { type: 'sketch', name: 'Sketch 1', plane: 'Top', offset: 0, entities: [{ id: 1001, kind: 'rect', x: -20, y: -20, w: 80, h: 50 }] },
-        { type: 'extrude', name: 'Extrude 1', sketch: 1, depth: 10, op: 'new', end: 'blind', flip: false },
-        { type: 'sketch', name: 'Sketch 2', plane: 'Top', offset: 0, entities: [[-28, -15], [28, -15], [-28, 15], [28, 15]].map(([cx, cy], i) => ({ id: 1002 + i, kind: 'circle', cx, cy, r: 3 })) },
-        { type: 'extrude', name: 'Extrude 2', sketch: 3, depth: 4, op: 'remove', end: 'blind', flip: false },
-      ],
-    },
-    checks: [
-      { label: '80 × 50 × 10 mm plate centered on the origin', test: app => { const s = bboxSize(app); return !!s && Math.abs(s[0] - 80) <= 2 && Math.abs(s[1] - 50) <= 2 && Math.abs(s[2] - 10) <= 1 && centeredXY(app); } },
-      { label: 'All four Ø6 holes go through', test: app => [[-28, -15], [28, -15], [-28, 15], [28, 15]].every(([x, y]) => throughHole(app, x, y, 6)) },
-      { label: 'Holes are cut Through all', test: app => feats(app).some(f => f.type === 'extrude' && f.op === 'remove' && f.end === 'through' && (sketchOf(app, f)?.entities.filter(e => e.kind === 'circle' && Math.abs(e.r - 3) <= 0.25).length || 0) >= 4) },
-    ],
-  },
-
   // ============================================================ FL Studio
   {
     id: 'fl-beat', kind: 'build', app: 'FL Studio', title: 'Beat', book: 'First Beat',
@@ -1225,6 +316,528 @@ export const TASKS = [
       ];
     })(),
   },
+  {
+    id: 'fl-trap', kind: 'build', app: 'FL Studio', title: 'Trap Beat at 140', book: 'Night Drive Trap',
+    goal: 'Build a trap beat in the Trap pattern. Set the tempo between 135 and 145 BPM. Put the snare on step 9 only, for a half-time feel. Put a kick on step 1 and at least two more kicks, but none on step 9. Run hi-hats on 8 or more steps, and add an Open hat on a step where the closed hat is silent. Then add an 808 from the Browser and give it at least three notes, each starting on a step where the kick plays.',
+    setup: { channels: ['Kick', 'Snare', 'Hat', 'Open hat'], patterns: [{ name: 'Trap' }], tempo: 120, view: 'Channel rack' },
+    checks: (() => {
+      const P = app => patByName(app, 'Trap');
+      const kicks = app => unionSteps(app, P(app), ['Kick']);
+      return [
+        { label: 'Tempo is 135–145 BPM', test: app => app.state.tempo >= 135 && app.state.tempo <= 145 },
+        { label: 'Half-time snare on step 9 only', test: app => sameSet(unionSteps(app, P(app), ['Snare', 'Clap']), [8]) },
+        { label: 'Kick on step 1, 3+ kicks, none on step 9', test: app => { const k = kicks(app); return k.has(0) && k.size >= 3 && !k.has(8); } },
+        { label: 'Rolling hats (8+) and an open hat in a gap', test: app => { const h = unionSteps(app, P(app), ['Hat']); const o = unionSteps(app, P(app), ['Open hat']); return h.size >= 8 && [...o].some(s => !h.has(s)); } },
+        { label: '808 locked to the kick (3+ notes)', test: app => chanByInst(app, '808').some(c => { const n = notesOf(P(app), c); const k = kicks(app); return n.length >= 3 && n.every(x => x.start < 16 && k.has(x.start)); }) },
+      ];
+    })(),
+  },
+  {
+    id: 'fl-lofi', kind: 'build', app: 'FL Studio', title: 'Lo-fi Chords with Swing', book: 'Rainy Lo-fi',
+    goal: 'Turn this beat into a lo-fi loop. Slow it to 70–90 BPM and add 30–70% swing. Add a Piano (or Pad) and play the jazzy progression Dm7, G7, Cmaj7, Am7 in its Piano roll, one four-note chord at the start of each bar (steps 1, 17, 33 and 49). Hold every chord for at least 12 steps and play it softly, at velocity 50–90.',
+    setup: {
+      channels: ['Kick', 'Snare', 'Hat'],
+      patterns: [{ name: 'Lofi', steps: { Kick: [0, 7, 10], Snare: [4, 12], Hat: [0, 2, 4, 6, 8, 10, 12, 14] } }],
+      tempo: 120, view: 'Channel rack',
+    },
+    checks: (() => {
+      const CHORDS = [[2, 5, 9, 0], [7, 11, 2, 5], [0, 4, 7, 11], [9, 0, 4, 7]];
+      const keys = app => [...chanByInst(app, 'Piano'), ...chanByInst(app, 'Pad')];
+      const chordAt = (app, p, s) => keys(app).flatMap(c => notesOf(p, c)).filter(n => n.start === s);
+      const anyPat = (app, f) => app.state.patterns.some(p => f(p));
+      return [
+        { label: 'Laid-back tempo: 70–90 BPM', test: app => app.state.tempo >= 70 && app.state.tempo <= 90 },
+        { label: 'Swing set to 30–70%', test: app => app.state.swing >= 30 && app.state.swing <= 70 },
+        { label: 'Dm7 – G7 – Cmaj7 – Am7 on bars 1–4', test: app => anyPat(app, p => [0, 16, 32, 48].every((s, i) => sameSet(new Set(chordAt(app, p, s).map(n => n.pitch % 12)), CHORDS[i]) && chordAt(app, p, s).length === 4)) },
+        { label: 'Chords held 12+ steps, velocity 50–90', test: app => anyPat(app, p => [0, 16, 32, 48].every(s => { const ch = chordAt(app, p, s); return ch.length >= 4 && ch.every(n => n.len >= 12 && n.vel >= 50 && n.vel <= 90); })) },
+      ];
+    })(),
+  },
+  {
+    id: 'fl-arp', kind: 'modify', app: 'FL Studio', title: 'Turn a Chord into an Arpeggio', book: 'Arp Machine',
+    goal: 'The Pluck holds one flat A minor chord for the whole bar. Replace it with a 16th-note arpeggio: 16 notes, one on every step from 1 to 16, each one step long. Use only the chord tones A, C and E, and make the first four notes climb in pitch. Then route the Pluck to its own Mixer insert and put Fruity Delay 3 on it.',
+    setup: {
+      channels: ['Kick', 'Hat', 'Pluck'],
+      patterns: [{ name: 'Arp', steps: { Kick: [0, 4, 8, 12], Hat: [2, 6, 10, 14] }, notes: { Pluck: [N(57, 0, 16, 90), N(60, 0, 16, 90), N(64, 0, 16, 90)] } }],
+      tempo: 128, view: 'Piano roll', selChannel: 'Pluck',
+    },
+    checks: (() => {
+      const pluck = app => notesOf(patByName(app, 'Arp'), chanByInst(app, 'Pluck')[0]).slice().sort((a, b) => a.start - b.start);
+      return [
+        { label: 'Held chord replaced by 16 sixteenth notes', test: app => { const n = pluck(app); return n.length === 16 && sameSet(new Set(n.map(x => x.start)), rows(0, 15)) && n.every(x => x.len === 1); } },
+        { label: 'Only A, C and E; the first four notes climb', test: app => { const n = pluck(app); return n.length >= 4 && n.every(x => [9, 0, 4].includes(x.pitch % 12)) && n[0].pitch < n[1].pitch && n[1].pitch < n[2].pitch && n[2].pitch < n[3].pitch; } },
+        { label: 'Pluck runs through Fruity Delay 3 on its insert', test: app => !!insertOf(app, chanByInst(app, 'Pluck')[0])?.fx.some(f => /Delay/.test(f.name)) },
+      ];
+    })(),
+  },
+  {
+    id: 'fl-bass-follow', kind: 'build', app: 'FL Studio', title: 'Write a Bass That Follows the Chords', book: 'Four Chord Loop',
+    goal: 'The Pad plays Am, F, C and G, one chord per bar, over four bars. In the same pattern, write a Bass synth line that follows them. Put each chord\'s root on the first step of its bar (steps 1, 17, 33 and 49). Use at least two notes in every bar, and make every note the root or the fifth of that bar\'s chord. Keep the whole line below C3. The Pad\'s ghost notes show in the Bass synth Piano roll.',
+    setup: {
+      channels: ['Kick', 'Snare', 'Hat', 'Pad', 'Bass synth'],
+      patterns: [{
+        name: 'Loop', steps: { Kick: [0, 8], Snare: [4, 12], Hat: [2, 6, 10, 14] },
+        notes: { Pad: [N(57, 0, 16, 70), N(60, 0, 16, 70), N(64, 0, 16, 70), N(53, 16, 16, 70), N(57, 16, 16, 70), N(60, 16, 16, 70), N(60, 32, 16, 70), N(64, 32, 16, 70), N(67, 32, 16, 70), N(55, 48, 16, 70), N(59, 48, 16, 70), N(62, 48, 16, 70)] },
+      }],
+      view: 'Channel rack',
+    },
+    checks: (() => {
+      const ROOT = [9, 5, 0, 7], FIFTH = [4, 0, 7, 2];
+      const bass = app => notesOf(patByName(app, 'Loop'), chanByInst(app, 'Bass synth')[0]);
+      return [
+        { label: 'Chord roots on the first step of bars 1–4', test: app => [0, 1, 2, 3].every(b => bass(app).some(n => n.start === b * 16 && n.pitch % 12 === ROOT[b])) },
+        { label: 'Two or more bass notes in every bar', test: app => [0, 1, 2, 3].every(b => bass(app).filter(n => Math.floor(n.start / 16) === b).length >= 2) },
+        { label: 'Every note is the root or fifth of its chord', test: app => { const n = bass(app); return n.length >= 4 && n.every(x => { const b = Math.floor(x.start / 16); return b < 4 && [ROOT[b], FIFTH[b]].includes(x.pitch % 12); }); } },
+        { label: 'Bass line stays below C3 (8+ notes)', test: app => { const n = bass(app); return n.length >= 8 && n.every(x => x.pitch < 48); } },
+      ];
+    })(),
+  },
+  {
+    id: 'fl-call-response', kind: 'build', app: 'FL Studio', title: 'Call and Response', book: 'Duet',
+    goal: 'The Lead synth plays a question in bar 1. Answer it on the Piano in bar 2 (steps 17–32), without changing the Lead. Use at least five notes, all in C major (white keys only). Start the answer on step 17 and end it on a C that lasts at least 4 steps.',
+    setup: {
+      channels: ['Kick', 'Hat', 'Lead synth', 'Piano'],
+      patterns: [{ name: 'Duet', steps: { Kick: [0, 4, 8, 12], Hat: [2, 6, 10, 14] }, notes: { 'Lead synth': [N(64, 0, 2), N(67, 2, 2), N(69, 4, 4), N(67, 8, 2), N(64, 10, 2), N(62, 12, 4)] } }],
+      view: 'Channel rack',
+    },
+    checks: (() => {
+      const CALL = [[64, 0, 2], [67, 2, 2], [69, 4, 4], [67, 8, 2], [64, 10, 2], [62, 12, 4]];
+      const P = app => patByName(app, 'Duet');
+      const piano = app => chanByInst(app, 'Piano').flatMap(c => notesOf(P(app), c));
+      return [
+        { label: 'Five or more Piano notes, all in bar 2', test: app => { const n = piano(app); return n.length >= 5 && n.every(x => x.start >= 16 && x.start < 32); } },
+        { label: 'The answer stays in C major', test: app => { const n = piano(app); return n.length >= 5 && n.every(x => C_MAJOR.has(x.pitch % 12)); } },
+        { label: 'Starts on step 17, resolves to a long C', test: app => { const n = piano(app); if (!n.length) return false; const last = n.reduce((a, b) => (b.start > a.start ? b : a)); return Math.min(...n.map(x => x.start)) === 16 && last.pitch % 12 === 0 && last.len >= 4; } },
+        { label: 'The call in bar 1 is left as it was', test: app => { const l = chanByInst(app, 'Lead synth').flatMap(c => notesOf(P(app), c)); return piano(app).length > 0 && l.length === CALL.length && CALL.every(([p, s, len]) => l.some(n => n.pitch === p && n.start === s && n.len === len)); } },
+      ];
+    })(),
+  },
+  {
+    id: 'fl-stereo', kind: 'modify', app: 'FL Studio', title: 'Widen the Mix with Panning', book: 'Stereo Groove',
+    goal: 'Everything sits in the centre, so the groove sounds narrow. Pan the Hat 25–60% to one side and the Perc 25–60% to the other side, using the small PAN knobs in the Channel rack. Move the Pluck at least 15% off-centre. Keep the Kick, Snare and Bass synth centred. Then route the Pluck to its own Mixer insert with Fruity Reeverb 2.',
+    setup: {
+      channels: ['Kick', 'Snare', 'Hat', 'Perc', 'Bass synth', 'Pluck'],
+      patterns: [{
+        name: 'Groove', steps: { Kick: [0, 6, 8], Snare: [4, 12], Hat: [0, 2, 4, 6, 8, 10, 12, 14], Perc: [3, 7, 11, 15] },
+        notes: { 'Bass synth': [N(36, 0, 4), N(36, 8, 2), N(43, 10, 2), N(41, 12, 4)], Pluck: [N(72, 0, 2), N(76, 4, 2), N(79, 8, 2), N(76, 12, 2)] },
+      }],
+      view: 'Channel rack',
+    },
+    checks: (() => {
+      const pan = (app, inst) => chanByInst(app, inst)[0]?.pan ?? 0;
+      return [
+        { label: 'Hat panned 25–60%', test: app => Math.abs(pan(app, 'Hat')) >= 25 && Math.abs(pan(app, 'Hat')) <= 60 },
+        { label: 'Perc panned 25–60% to the other side', test: app => { const h = pan(app, 'Hat'), p = pan(app, 'Perc'); return Math.abs(p) >= 25 && Math.abs(p) <= 60 && Math.sign(p) === -Math.sign(h) && h !== 0; } },
+        { label: 'Pluck off-centre; Kick, Snare and Bass centred', test: app => Math.abs(pan(app, 'Pluck')) >= 15 && ['Kick', 'Snare', 'Bass synth'].every(i => pan(app, i) === 0) },
+        { label: 'Pluck has Fruity Reeverb 2 on its own insert', test: app => { const c = chanByInst(app, 'Pluck')[0]; return !!c?.insert && insertOf(app, c).fx.some(f => /Reeverb/.test(f.name)) && chans(app).filter(o => o.insert === c.insert).length === 1; } },
+      ];
+    })(),
+  },
+  {
+    id: 'fl-fix-mud', kind: 'fix', app: 'FL Studio', title: 'Clear Up a Muddy Low End', book: 'Muddy Verse',
+    goal: 'The Pad chords sit in the same low register as the bass, so the mix sounds muddy, and the Pad insert is pushed above 0 dB. Move every Pad note up exactly one octave without changing its timing, and leave the Kick and Bass synth parts as they are. Put Fruity Parametric EQ 2 on the Bass synth\'s Mixer insert, and pull the Pad insert fader down to between −30 and −3 dB.',
+    setup: {
+      channels: [{ name: 'Kick', insert: 1 }, { name: 'Bass synth', insert: 2 }, { name: 'Pad', insert: 3 }],
+      patterns: [{
+        name: 'Verse', steps: { Kick: [0, 4, 8, 12] },
+        notes: { 'Bass synth': [N(36, 0, 6), N(36, 8, 4), N(39, 12, 4)], Pad: [N(36, 0, 16, 80), N(39, 0, 16, 80), N(43, 0, 16, 80), N(41, 16, 16, 80), N(44, 16, 16, 80), N(48, 16, 16, 80)] },
+      }],
+      clips: [{ pattern: 1, track: 0, bar: 0, len: 2 }],
+      inserts: [{ index: 1, name: 'Kick' }, { index: 2, name: 'Bass synth' }, { index: 3, name: 'Pad', vol: 1 }],
+      mode: 'song', view: 'Mixer',
+    },
+    checks: (() => {
+      const PAD = [[36, 0, 16], [39, 0, 16], [43, 0, 16], [41, 16, 16], [44, 16, 16], [48, 16, 16]];
+      const BASS = [[36, 0, 6], [36, 8, 4], [39, 12, 4]];
+      const P = app => patByName(app, 'Verse');
+      const same = (list, ref, shift = 0) => list.length === ref.length && ref.every(([p, s, l]) => list.some(n => n.pitch === p + shift && n.start === s && n.len === l));
+      return [
+        { label: 'Pad up one octave; Kick and Bass untouched', test: app => same(notesOf(P(app), chanByInst(app, 'Pad')[0]), PAD, 12) && same(notesOf(P(app), chanByInst(app, 'Bass synth')[0]), BASS) && sameSet(unionSteps(app, P(app), ['Kick']), [0, 4, 8, 12]) },
+        { label: 'Parametric EQ on the Bass synth insert', test: app => !!insertOf(app, chanByInst(app, 'Bass synth')[0])?.fx.some(f => /Parametric EQ/.test(f.name)) },
+        { label: 'Pad fader between −30 and −3 dB', test: app => { const ins = insertOf(app, chanByInst(app, 'Pad')[0]); const d = ins && dbOf(app, ins.vol); return !!ins && d <= -3 && d > -30; } },
+      ];
+    })(),
+  },
+  {
+    id: 'fl-fix-overlap', kind: 'fix', app: 'FL Studio', title: 'Fix Stuck and Doubled Notes', book: 'Glitchy Lead',
+    goal: 'This lead line glitches. A C5 is doubled on top of itself, an E5 keeps ringing for almost four bars, and the G5 is so quiet you can\'t hear it. In the Lead synth\'s Piano roll, make sure no two notes of the same pitch overlap and no note is longer than 8 steps. Give every note a velocity of 40 or more. Keep the intended five-note melody C5, E5, G5, E5, D5 at steps 1, 5, 9, 13 and 15.',
+    setup: {
+      channels: ['Kick', 'Hat', 'Lead synth'],
+      patterns: [{ name: 'Lead', steps: { Kick: [0, 4, 8, 12], Hat: [2, 6, 10, 14] }, notes: { 'Lead synth': [N(72, 0, 4), N(72, 2, 4), N(76, 4, 60, 95), N(79, 8, 4, 3), N(76, 12, 2, 90), N(74, 14, 2, 90)] } }],
+      view: 'Piano roll', selChannel: 'Lead synth',
+    },
+    checks: (() => {
+      const MEL = [[72, 0], [76, 4], [79, 8], [76, 12], [74, 14]];
+      const lead = app => notesOf(patByName(app, 'Lead'), chanByInst(app, 'Lead synth')[0]);
+      return [
+        { label: 'No doubled notes (same pitch overlapping)', test: app => { const n = lead(app); return n.every((a, i) => n.every((b, j) => i === j || a.pitch !== b.pitch || a.start + a.len <= b.start || b.start + b.len <= a.start)); } },
+        { label: 'No note rings longer than 8 steps', test: app => lead(app).every(n => n.len <= 8) },
+        { label: 'Every note audible (velocity 40+)', test: app => lead(app).every(n => n.vel >= 40) },
+        { label: 'The five-note melody is intact', test: app => { const n = lead(app); return n.length === 5 && MEL.every(([p, s]) => n.some(x => x.pitch === p && x.start === s)); } },
+      ];
+    })(),
+  },
+  {
+    id: 'fl-cleanup', kind: 'cleanup', app: 'FL Studio', title: 'Tidy a Messy Project', book: 'Untitled Beat 7',
+    goal: 'Clean up this project before sharing it. Delete the two channels that are never used anywhere (right-click a channel name ▸ Delete) and the empty pattern. Rename the other patterns Drums, Bass and Lead to match what they contain. Then rearrange the Playlist so every track holds only one pattern, without changing which bars each part plays in.',
+    setup: {
+      channels: ['Kick', 'Snare', 'Hat', 'Perc', 'Clap', 'Bass synth', 'Lead synth'],
+      patterns: [
+        { name: 'Pattern 1', steps: { Kick: [0, 4, 8, 12], Snare: [4, 12], Hat: [2, 6, 10, 14] } },
+        { name: 'Pattern 2', notes: { 'Bass synth': [N(36, 0, 4), N(36, 8, 4), N(43, 12, 4)] } },
+        { name: 'Pattern 3' },
+        { name: 'Pattern 4', notes: { 'Lead synth': [N(72, 0, 4), N(76, 4, 4), N(79, 8, 8)] } },
+      ],
+      clips: [
+        { pattern: 1, track: 0, bar: 0, len: 1 }, { pattern: 1, track: 0, bar: 1, len: 1 }, { pattern: 4, track: 0, bar: 2, len: 1 }, { pattern: 1, track: 0, bar: 3, len: 1 },
+        { pattern: 2, track: 1, bar: 0, len: 1 }, { pattern: 2, track: 1, bar: 1, len: 1 }, { pattern: 1, track: 1, bar: 2, len: 1 }, { pattern: 2, track: 1, bar: 3, len: 1 },
+        { pattern: 2, track: 2, bar: 2, len: 1 }, { pattern: 4, track: 2, bar: 3, len: 1 },
+      ],
+      mode: 'song', view: 'Playlist',
+    },
+    checks: [
+      { label: 'Unused Perc and Clap channels deleted', test: app => !chans(app).some(c => ['Perc', 'Clap'].includes(c.inst)) && ['Kick', 'Snare', 'Hat', 'Bass synth', 'Lead synth'].every(i => chanByInst(app, i).length === 1) },
+      { label: 'Empty pattern deleted', test: app => app.state.patterns.length === 3 && app.state.patterns.every(p => Object.values(p.steps).some(s => s.length) || Object.values(p.notes).some(n => n.length)) },
+      { label: 'Patterns named Drums, Bass and Lead', test: app => [[1, 'drums'], [2, 'bass'], [4, 'lead']].every(([id, name]) => app.state.patterns.find(p => p.id === id)?.name.trim().toLowerCase() === name) },
+      { label: 'One pattern per track; parts play in the same bars', test: (app, setup) => {
+        const tracks = new Map();
+        for (const c of app.state.clips) { if (!tracks.has(c.track)) tracks.set(c.track, new Set()); tracks.get(c.track).add(c.pattern); }
+        const key = list => list.map(c => c.pattern + '@' + c.bar).sort().join(',');
+        return [...tracks.values()].every(s => s.size === 1) && key(app.state.clips) === key(setup.clips);
+      } },
+    ],
+  },
+  {
+    id: 'fl-release', kind: 'present', app: 'FL Studio', title: 'Get the Track Release-Ready', book: 'Final Bounce',
+    goal: 'Prepare this arrangement for export. The song starts with two empty bars, so move every clip so the song begins at bar 1 with no empty bars. Switch the transport to SONG mode. Open the song with a crash: make a new pattern with a Crash on step 1 and place it at bar 1. On the Master, add Fruity Limiter as the last effect and set the Master fader between −3 and 0 dB.',
+    setup: {
+      channels: ['Kick', 'Snare', 'Hat', 'Crash', 'Pad'],
+      patterns: [
+        { name: 'Beat', steps: { Kick: [0, 4, 8, 12], Snare: [4, 12], Hat: [2, 6, 10, 14] } },
+        { name: 'Chords', notes: { Pad: [N(57, 0, 16, 70), N(60, 0, 16, 70), N(64, 0, 16, 70), N(53, 16, 16, 70), N(57, 16, 16, 70), N(60, 16, 16, 70), N(48, 32, 16, 70), N(52, 32, 16, 70), N(55, 32, 16, 70), N(55, 48, 16, 70), N(59, 48, 16, 70), N(62, 48, 16, 70)] } },
+      ],
+      clips: [{ pattern: 1, track: 0, bar: 2, len: 1 }, { pattern: 1, track: 0, bar: 3, len: 1 }, { pattern: 1, track: 0, bar: 4, len: 1 }, { pattern: 1, track: 0, bar: 5, len: 1 }, { pattern: 2, track: 1, bar: 2, len: 4 }],
+      inserts: [{ index: 0, vol: 1 }],
+      mode: 'pattern', view: 'Playlist',
+    },
+    checks: [
+      { label: 'Song starts at bar 1 with no empty bars', test: app => { const c = app.state.clips; if (!c.length) return false; const end = Math.max(...c.map(x => x.bar + x.len)); return Math.min(...c.map(x => x.bar)) === 0 && rows(0, end - 1).every(b => c.some(x => b >= x.bar && b < x.bar + x.len)) && c.some(x => x.pattern === 1) && c.some(x => x.pattern === 2); } },
+      { label: 'Transport in SONG mode', test: app => app.state.mode === 'song' },
+      { label: 'A crash opens the song at bar 1', test: app => app.state.clips.some(cl => cl.bar === 0 && chanByInst(app, 'Crash').some(c => stepsOf(app.q.pattern(cl.pattern), c).includes(0))) },
+      { label: 'Fruity Limiter is last on the Master', test: app => /Limiter/.test(app.state.inserts[0].fx.at(-1)?.name || '') },
+      { label: 'Master fader between −3 and 0 dB', test: app => { const d = dbOf(app, app.state.inserts[0].vol); return d >= -3.05 && d <= 0.05; } },
+    ],
+  },
+
+  // ============================================================ Photoshop
+  {
+    id: 'ps-straighten', kind: 'fix', app: 'Photoshop', title: 'Straighten a Crooked Horizon', book: 'Coastline',
+    goal: 'The horizon in this seascape rises about 3° toward the right. Rotate the Background layer so the horizon is level; Properties ▸ angle takes exact degrees. Then crop away the transparent corners the rotation leaves. Keep the photo\'s 16:10 proportions and at least 1300 px of width.',
+    setup: { doc: { name: 'Coastline', w: 1600, h: 1000, ppi: 72 }, layers: [{ type: 'image', name: 'Background', src: 'coast', x: 0, y: 0, w: 1600, h: 1000 }], active: 'Background', tool: 'move' },
+    checks: (() => {
+      const bg = app => PL(app, 'Background');
+      const level = app => { const l = bg(app); return !!l && Math.abs(app.q.native(l).meta.tilt + (l.rot || 0)) <= 0.5; };
+      const cropped = app => app.state.doc.w < 1600 || app.state.doc.h < 1000;
+      return [
+        { label: 'Horizon is level (within 0.5°)', test: level },
+        { label: 'Cropped with no transparent corners', test: app => { const l = bg(app); if (!l || !cropped(app)) return false; const poly = app.q.corners(app.q.box(l)); const { w, h } = app.state.doc; return [[0, 0], [w, 0], [w, h], [0, h], [w / 2, 0], [w / 2, h], [0, h / 2], [w, h / 2]].every(([x, y]) => app.q.inPoly(poly, x, y)); } },
+        { label: 'Keeps 16:10 and at least 1300 px wide', test: app => cropped(app) && Math.abs(app.state.doc.w / app.state.doc.h - 1.6) <= 0.02 && app.state.doc.w >= 1300 },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-retouch', kind: 'fix', app: 'Photoshop', title: 'Retouch a Portrait Non-Destructively', book: 'Portrait Retouch',
+    goal: 'Remove the five blemishes on this face without changing the original photo. Add a new empty layer named Retouch above the Background. With that layer selected, use the Spot Healing Brush with Sample All Layers on, clicking each spot with a brush only slightly bigger than the spot. Keep away from the eyes.',
+    setup: { doc: { name: 'Portrait Retouch', w: 1000, h: 1250, ppi: 300 }, layers: [{ type: 'image', name: 'Background', src: 'portrait', x: 0, y: 0, w: 1000, h: 1250 }], active: 'Background', tool: 'move' },
+    checks: (() => {
+      const bg = app => PL(app, 'Background');
+      const spots = app => { const l = bg(app); return app.q.native(l).blemishes.map(b => { const [x, y] = app.q.imgToDoc(l, b.u, b.v); return { x, y, r: b.r * l.w }; }); };
+      const retouch = app => stack(app).find(l => l.type === 'pixel' && l.name.trim().toLowerCase() === 'retouch' && above(app, l, bg(app)));
+      const allHeals = app => stack(app).flatMap(l => (l.heals || []).map(h => ({ ...h, layer: l })));
+      return [
+        { label: 'A layer named Retouch above the photo', test: app => !!retouch(app) },
+        { label: 'All five blemishes healed', test: app => spots(app).every(s => app.q.healsCovering(s.x, s.y, s.r, bg(app)).length > 0) },
+        { label: 'Healing lives on Retouch; the photo is untouched', test: app => { const r = retouch(app); return !!r && r.visible && r.heals.length >= 5 && bg(app).heals.length === 0 && spots(app).every(s => app.q.healsCovering(s.x, s.y, s.r, bg(app)).some(c => c.layer === r)); } },
+        { label: 'Precise: small brushes (≤ 60 px), eyes untouched', test: app => { const hs = allHeals(app); const eyes = ['eyeL', 'eyeR'].map(k => app.q.regionPoly(bg(app), k)); return hs.length >= 5 && hs.every(h => h.size <= 60 && eyes.every(e => !app.q.inPoly(e, h.x, h.y) && app.q.edgeDist(e, h.x, h.y) > h.size / 2)); } },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-sky', kind: 'build', app: 'Photoshop', title: 'Replace a Dull Sky', book: 'Valley Sky',
+    goal: 'Swap the grey sky for the sunset. Use Select ▸ Sky on the Background, then add a mask to the Sunset Sky layer so it only shows above the mountains. To match the land to the warm sky, select the Background and add a Photo Filter adjustment with a warming filter at 20–60% density. Clip it to the Background so it doesn\'t tint the new sky.',
+    setup: { doc: { name: 'Valley Sky', w: 1600, h: 1000, ppi: 72 }, layers: [{ type: 'image', name: 'Background', src: 'valley' }, { type: 'image', name: 'Sunset Sky', src: 'sunsetSky' }], active: 'Sunset Sky', tool: 'marquee' },
+    checks: (() => {
+      const bg = app => PL(app, 'Background'), sky = app => PL(app, 'Sunset Sky');
+      return [
+        { label: 'Sky masked to show only above the ridge', test: app => maskFollows(app, sky(app), app.q.regionPoly(bg(app), 'sky'), { margin: 18 }) },
+        { label: 'Sunset Sky above the landscape, visible, 80%+ opacity', test: app => { const s = sky(app); return !!s && s.visible && s.opacity >= 80 && above(app, s, bg(app)) && !!s.mask; } },
+        { label: 'Warming Photo Filter clipped to the landscape only', test: app => adjs(app, 'Photo Filter').some(l => l.clip && app.q.clipBase(l) === bg(app) && l.params.density >= 20 && l.params.density <= 60 && app.q.toneAt(bg(app), 800, 900).temp > 10) && Math.abs(app.q.toneAt(sky(app), 800, 100).temp) < 1 },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-color-splash', kind: 'build', app: 'Photoshop', title: 'Color Splash: Only the Red Umbrella', book: 'Red Umbrella',
+    goal: 'Make the whole scene black and white except the red umbrella. Add a Black & White adjustment layer, then mask it so the umbrella keeps its colour. One way: draw an Elliptical Marquee around the umbrella before adding the adjustment and invert it. Another: add the adjustment first and hide the umbrella in its mask.',
+    setup: { doc: { name: 'Red Umbrella', w: 1400, h: 1000, ppi: 72 }, layers: [{ type: 'image', name: 'Background', src: 'street' }], active: 'Background', tool: 'ellipse-marquee' },
+    checks: (() => {
+      const bg = app => PL(app, 'Background');
+      const umbrella = app => app.q.regionPoly(bg(app), 'umbrella');
+      return [
+        { label: 'Black & White adjustment layer above the photo', test: app => adjs(app, 'Black & White').some(l => above(app, l, bg(app))) },
+        { label: 'The umbrella keeps its colour', test: app => { if (!adjs(app, 'Black & White').length) return false; const { inside } = regionSamples(app, umbrella(app), 8, 14); return inside.length > 10 && inside.every(([x, y]) => app.q.toneAt(bg(app), x, y).sat >= -10); } },
+        { label: 'Everything else is black and white', test: app => { const { outside } = regionSamples(app, umbrella(app), 40, 30); return outside.filter(([x, y]) => app.q.toneAt(bg(app), x, y).sat <= -90).length / outside.length >= 0.92; } },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-cutout', kind: 'build', app: 'Photoshop', title: 'Product Cutout on a Clean Backdrop', book: 'Sneaker Ad',
+    goal: 'Turn this snapshot of a sneaker held up against the sky into a clean product ad. With the Product layer selected, use Select Subject (it keeps the hand holding the shoe), then add a layer mask. Put a light Solid Color fill layer (lightness 85% or more) under the Product as a clean backdrop. Give the sneaker a Drop Shadow and move it so it is centered horizontally on the canvas.',
+    setup: { doc: { name: 'Sneaker Ad', w: 1400, h: 1000, ppi: 72 }, layers: [{ type: 'image', name: 'Product', src: 'sneaker' }], active: 'Product', tool: 'marquee' },
+    checks: (() => {
+      const prod = app => PL(app, 'Product');
+      const subj = app => app.q.regionPoly(prod(app), 'subject');
+      return [
+        { label: 'Product masked to the sneaker', test: app => maskFollows(app, prod(app), subj(app), { margin: 12 }) },
+        { label: 'Light solid backdrop under the product', test: app => stack(app).some(l => l.type === 'fill' && !l.gradient && l.visible && app.q.idx(l) < app.q.idx(prod(app)) && app.q.hsl(l.color).l >= 85) },
+        { label: 'Sneaker has a Drop Shadow', test: app => !!prod(app)?.fx['drop shadow'] },
+        { label: 'Sneaker centered horizontally', test: app => { const b = app.q.polyBox(subj(app)); return Math.abs(b.x + b.w / 2 - app.state.doc.w / 2) <= 12; } },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-cleanup-layers', kind: 'cleanup', app: 'Photoshop', title: 'Organize a Messy Layer Stack', book: 'Lake Poster',
+    goal: 'Tidy this poster\'s layers before handing it off. Delete the two empty layers and the hidden duplicate of the title. Give every remaining layer a descriptive name, so nothing is left with a default name like "Layer 4" or "Rectangle 1". Then put the two text layers, and only those, in a group named Text.',
+    setup: {
+      doc: { name: 'Lake Poster', w: 1080, h: 1350, ppi: 72 },
+      layers: [
+        { type: 'image', name: 'Layer 1', src: 'lake', x: -540, y: 0, w: 2160, h: 1350 },
+        { type: 'pixel', name: 'Layer 2' },
+        { type: 'shape', name: 'Rectangle 1', shape: 'ellipse', x: 820, y: 70, w: 190, h: 190, color: '#ffd23f' },
+        { type: 'text', name: 'Layer 4', text: 'LAKE DAYS', x: 80, y: 860, size: 150, color: '#ffffff', font: 'Impact', weight: 400 },
+        { type: 'text', name: 'Layer 4 copy', text: 'LAKE DAYS', x: 80, y: 860, size: 150, color: '#ffffff', font: 'Impact', weight: 400, visible: false },
+        { type: 'text', name: 'Layer 5', text: 'Summer film nights · Aug 12', x: 88, y: 1050, size: 44, color: '#ffffff', weight: 600 },
+        { type: 'pixel', name: 'Layer 7' },
+      ],
+      active: 'Layer 7',
+    },
+    checks: [
+      { label: 'No empty layers left', test: app => !stack(app).some(l => app.q.isEmptyPixel(l)) },
+      { label: 'Hidden duplicate removed; visible artwork kept', test: app => stack(app).every(l => l.visible) && stack(app).filter(l => l.type === 'image').length === 1 && stack(app).filter(l => l.type === 'shape').length === 1 && textLayers(app).length === 2 && textLayers(app).some(t => t.text === 'LAKE DAYS') && textLayers(app).some(t => /Summer/.test(t.text)) },
+      { label: 'Every layer has a descriptive name', test: app => stack(app).every(l => !DEFAULT_NAME.test(l.name.trim())) },
+      { label: 'Both text layers grouped as "Text"', test: app => { const g = stack(app).filter(l => (l.group || '').trim().toLowerCase() === 'text'); return g.length === 2 && g.every(l => l.type === 'text' && l.visible); } },
+    ],
+  },
+  {
+    id: 'ps-social-square', kind: 'modify', app: 'Photoshop', title: 'Adapt a Banner into a Square Post', book: 'City Banner',
+    goal: 'Turn this 1600 × 900 banner into a 1080 × 1080 square post. Change the canvas size with the anchor in the centre. Make the Photo a Smart Object so it stays sharp, then scale it to cover the whole square without stretching. Center the Title horizontally, and move or scale the Logo so it sits fully inside the square at least 40 px from every edge.',
+    setup: {
+      doc: { name: 'City Banner', w: 1600, h: 900, ppi: 72 },
+      layers: [
+        { type: 'image', name: 'Photo', src: 'city', x: 0, y: 0, w: 1600, h: 900 },
+        { type: 'text', name: 'Title', text: 'NEON NIGHTS', x: 110, y: 330, size: 120, color: '#ffffff', font: 'Impact', weight: 400 },
+        { type: 'image', name: 'Logo', src: 'logo', x: 1190, y: 750, w: 360, h: 132 },
+      ],
+      active: 'Photo',
+    },
+    checks: (() => {
+      const square = app => app.state.doc.w === 1080 && app.state.doc.h === 1080;
+      return [
+        { label: 'Canvas is 1080 × 1080', test: square },
+        { label: 'Photo covers the square, undistorted and sharp', test: app => { const l = PL(app, 'Photo'); if (!l || !square(app)) return false; const b = app.q.polyBox(app.q.corners(app.q.box(l))); const scale = l.w / app.q.native(l).w; const soft = (!l.smart && scale > l.minScale * 1.02) || scale > 1.05; return b.x <= 0.5 && b.y <= 0.5 && b.x + b.w >= 1079.5 && b.y + b.h >= 1079.5 && Math.abs(l.w / l.h - 16 / 9) < 0.01 && !soft; } },
+        { label: 'Title centered horizontally, fully inside', test: app => { const t = PL(app, 'Title'); return square(app) && !!t && Math.abs(textCenter(app, t)[0] - 540) <= 4 && inBox(app, t, 0); } },
+        { label: 'Logo inside with 40 px of margin', test: app => square(app) && !!PL(app, 'Logo') && PL(app, 'Logo').visible && inBox(app, PL(app, 'Logo'), 40) },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-fix-exposure', kind: 'fix', app: 'Photoshop', title: 'Rescue a Dark, Blue Photo', book: 'Winter Cabin',
+    goal: 'This winter photo came out too dark and too blue. Fix it non-destructively with adjustment layers: brighten it with Exposure, Levels or Brightness/Contrast, and warm it with a Photo Filter or Color Balance until it looks natural. Don\'t change the Background\'s pixels directly with Image ▸ Adjustments.',
+    setup: { doc: { name: 'Winter Cabin', w: 1400, h: 1000, ppi: 72 }, layers: [{ type: 'image', name: 'Background', src: 'cabin', tone: { exposure: -1.3, temp: -40 } }], active: 'Background' },
+    checks: (() => {
+      const t = app => app.q.toneAt(PL(app, 'Background'));
+      return [
+        { label: 'Exposure corrected (net −0.35 to +0.5 EV)', test: app => t(app).ev >= -0.35 && t(app).ev <= 0.5 },
+        { label: 'Blue cast removed (neutral to slightly warm)', test: app => t(app).temp >= -12 && t(app).temp <= 18 },
+        { label: 'Done with adjustment layers; photo pixels untouched', test: app => PL(app, 'Background').destructive.length === 0 && t(app).adjustments.length >= 1 },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-double-exposure', kind: 'build', app: 'Photoshop', title: 'Double Exposure Portrait', book: 'Double Exposure',
+    goal: 'Make a double exposure. Show the hidden Forest layer and set its blend mode to Screen or Lighten. Select the Portrait, use Select Subject, and mask the Forest to that silhouette so the forest appears only inside the head. Make the portrait black and white, with a Black & White or a desaturating Hue/Saturation adjustment.',
+    setup: { doc: { name: 'Double Exposure', w: 1200, h: 1500, ppi: 72 }, layers: [{ type: 'image', name: 'Portrait', src: 'profile' }, { type: 'image', name: 'Forest', src: 'forest', visible: false }], active: 'Forest' },
+    checks: [
+      { label: 'Forest visible above the portrait in Screen or Lighten', test: app => { const f = PL(app, 'Forest'); return !!f && f.visible && ['screen', 'lighten', 'color-dodge'].includes(f.blend) && above(app, f, PL(app, 'Portrait')); } },
+      { label: 'Forest masked to the portrait silhouette', test: app => maskFollows(app, PL(app, 'Forest'), app.q.regionPoly(PL(app, 'Portrait'), 'subject'), { margin: 16 }) },
+      { label: 'Portrait is black and white', test: app => app.q.toneAt(PL(app, 'Portrait'), 600, 600).sat <= -60 },
+    ],
+  },
+  {
+    id: 'ps-neon', kind: 'build', app: 'Photoshop', title: 'Neon Sign Title', book: 'Neon Sign',
+    goal: 'Make a glowing neon sign on the brick wall. Add the text OPEN LATE at 120 px or larger in a bright, saturated colour such as hot pink or electric blue. Give it an Outer Glow of at least 20 px in a matching colour, and center it horizontally and vertically on the canvas.',
+    setup: { doc: { name: 'Neon Sign', w: 1200, h: 800, ppi: 72 }, layers: [{ type: 'image', name: 'Background', src: 'brick' }], active: 'Background', tool: 'type' },
+    checks: (() => {
+      const sign = app => textLayers(app).find(t => /^open\s+late$/i.test(t.text.trim()) && t.visible);
+      return [
+        { label: 'OPEN LATE at 120 px or larger', test: app => (sign(app)?.size || 0) >= 120 },
+        { label: 'Bright, saturated neon colour', test: app => { const c = sign(app) && app.q.hsl(sign(app).color); return !!c && c.s >= 70 && c.l >= 45 && c.l <= 80; } },
+        { label: 'Matching Outer Glow, 20 px or more', test: app => { const t = sign(app), g = t?.fx['outer glow']; if (!g) return false; const a = app.q.hsl(t.color), b = app.q.hsl(g.color); return g.size >= 20 && g.opacity >= 50 && b.s >= 50 && hueDist(a.h, b.h) <= 35; } },
+        { label: 'Centered on the canvas', test: app => { const t = sign(app); if (!t) return false; const [cx, cy] = textCenter(app, t); return Math.abs(cx - 600) <= 12 && Math.abs(cy - 400) <= 12; } },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-fix-watermark', kind: 'fix', app: 'Photoshop', title: 'Fix an Invisible Watermark', book: 'Watermark',
+    goal: 'The studio logo is meant to be a subtle watermark. Right now it can\'t be seen, because it is a white logo set to Multiply over a dark photo, and it is far too big. Set it to Normal or Screen at 40–70% opacity. Scale it to 15–25% of the image width without distorting it, and place it in the bottom-right corner, 24–80 px from the right and bottom edges.',
+    setup: { doc: { name: 'Watermark', w: 1600, h: 900, ppi: 72 }, layers: [{ type: 'image', name: 'Background', src: 'city', x: 0, y: 0, w: 1600, h: 900 }, { type: 'image', name: 'Logo', src: 'logo', x: 320, y: 270, w: 960, h: 352, blend: 'multiply' }], active: 'Logo' },
+    checks: (() => {
+      const logo = app => PL(app, 'Logo');
+      return [
+        { label: 'Visible blend mode (Normal, Screen or Lighten)', test: app => ['normal', 'screen', 'lighten', 'color-dodge'].includes(logo(app)?.blend) && logo(app).visible },
+        { label: 'Opacity 40–70%', test: app => logo(app)?.opacity >= 40 && logo(app)?.opacity <= 70 },
+        { label: '15–25% of the width, not distorted', test: app => { const l = logo(app); return !!l && l.w >= 240 && l.w <= 400 && Math.abs(l.w / l.h - 1200 / 440) < 0.03 && !l.rot; } },
+        { label: 'Bottom-right corner, 24–80 px margins', test: app => { const l = logo(app); if (!l) return false; const r = 1600 - (l.x + l.w), b = 900 - (l.y + l.h); return r >= 24 && r <= 80 && b >= 24 && b <= 80; } },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-before-after', kind: 'build', app: 'Photoshop', title: 'Before / After Split', book: 'Before After',
+    goal: 'Build a before/after comparison. Duplicate the Photo layer and name the copy After. Make After more vivid, with saturation +20 or more, using an adjustment clipped to After or Image ▸ Adjustments on the copy. The original must stay untouched. Mask After so it shows only on the right half. Then add the text labels BEFORE on the left half and AFTER on the right half.',
+    setup: { doc: { name: 'Before After', w: 1600, h: 1000, ppi: 72 }, layers: [{ type: 'image', name: 'Photo', src: 'lake' }], active: 'Photo' },
+    checks: (() => {
+      const after = app => PL(app, 'After'), photo = app => PL(app, 'Photo');
+      return [
+        { label: 'After is a copy of the photo above it', test: app => { const a = after(app), p = photo(app); return a?.type === 'image' && a.src === p?.src && above(app, a, p) && a.visible; } },
+        { label: 'After is vivid (+20); the original stays as shot', test: app => { const a = after(app), p = photo(app); return !!a && app.q.toneAt(a, 1200, 500).sat >= 20 && Math.abs(app.q.toneAt(p, 400, 500).sat) <= 5 && p.destructive.length === 0; } },
+        { label: 'After masked to the right half', test: app => { const m = after(app)?.mask; if (!m) return false; const ys = [100, 300, 500, 700, 900]; return ys.every(y => [100, 400, 700].every(x => app.q.maskAt(m, x, y) <= 0.15) && [900, 1200, 1500].every(x => app.q.maskAt(m, x, y) >= 0.85)); } },
+        { label: 'BEFORE label on the left, AFTER on the right', test: app => { const lab = re => textLayers(app).find(t => re.test(t.text.trim()) && t.visible && above(app, t, after(app))); const b = lab(/^before$/i), a = lab(/^after$/i); return !!b && !!a && textCenter(app, b)[0] < 800 && textCenter(app, a)[0] > 800; } },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-thumbnail', kind: 'present', app: 'Photoshop', title: 'Video Thumbnail That Pops', book: 'Video Thumbnail',
+    goal: 'Finish this video thumbnail. Cut the Creator out of the studio backdrop: select the Creator layer, use Select Subject, and add a mask. Give the Creator a white Stroke of at least 6 px. Add a title of at least 96 px on the left half with a Stroke or Drop Shadow. Make the Background (only the background) more vivid with Vibrance or Hue/Saturation, +20 or more. Finally, export a 1280 × 720 JPG.',
+    setup: { doc: { name: 'Video Thumbnail', w: 1280, h: 720, ppi: 72 }, layers: [{ type: 'image', name: 'Background', src: 'city', x: 0, y: 0, w: 1280, h: 720 }, { type: 'image', name: 'Creator', src: 'creator', x: 720, y: 60, w: 540, h: 600 }], active: 'Creator' },
+    checks: (() => {
+      const cr = app => PL(app, 'Creator'), bg = app => PL(app, 'Background');
+      return [
+        { label: 'Creator cut out with a mask', test: app => maskFollows(app, cr(app), app.q.regionPoly(cr(app), 'subject'), { margin: 12 }) },
+        { label: 'White Stroke of 6 px or more on the Creator', test: app => { const s = cr(app)?.fx.stroke; return !!s && s.size >= 6 && app.q.hsl(s.color).l >= 90; } },
+        { label: 'Title of 96 px+ on the left with a stroke or shadow', test: app => textLayers(app).some(t => t.visible && t.size >= 96 && textCenter(app, t)[0] < 640 && (t.fx.stroke || t.fx['drop shadow'])) },
+        { label: 'Background more vivid (+20); Creator unchanged', test: app => app.q.toneAt(bg(app), 200, 360).sat >= 20 && app.q.toneAt(cr(app)).sat < 10 },
+        { label: 'Exported as a 1280 × 720 JPG', test: app => app.state.exports.some(e => e.format === 'JPG' && e.w === 1280 && e.h === 720) },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-vignette', kind: 'modify', app: 'Photoshop', title: 'Add a Soft Vignette', book: 'Lake Vignette',
+    goal: 'Add a soft vignette to darken the edges. Create a black Solid Color fill layer named Vignette above the photo. Give it a mask that hides the middle of the picture with a soft ellipse, feathered 60 px or more. A feathered elliptical selection, inverted before you add the layer, does this. Set the Vignette layer\'s opacity to between 25 and 70%.',
+    setup: { doc: { name: 'Lake Vignette', w: 1600, h: 1000, ppi: 72 }, layers: [{ type: 'image', name: 'Background', src: 'lake' }], active: 'Background', tool: 'ellipse-marquee' },
+    checks: (() => {
+      const v = app => PL(app, 'Vignette');
+      return [
+        { label: 'Black fill layer named Vignette above the photo', test: app => { const l = v(app); return !!l && l.visible && above(app, l, PL(app, 'Background')) && ((l.type === 'fill' && !l.gradient && app.q.hsl(l.color).l <= 15) || (l.type === 'pixel' && l.fills.some(f => f.color && app.q.hsl(f.color).l <= 15))); } },
+        { label: 'Mask hides the centre and shows the corners', test: app => { const m = v(app)?.mask; return !!m && app.q.maskAt(m, 800, 500) <= 0.1 && [[30, 30], [1570, 30], [30, 970], [1570, 970]].every(([x, y]) => app.q.maskAt(m, x, y) >= 0.8); } },
+        { label: 'Soft edge: feathered 60 px or more', test: app => (v(app)?.mask?.feather || 0) >= 60 },
+        { label: 'Opacity between 25% and 70%', test: app => v(app)?.opacity >= 25 && v(app)?.opacity <= 70 },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-print-flyer', kind: 'fix', app: 'Photoshop', title: 'Prepare a Flyer for Print', book: 'Market Flyer',
+    goal: 'The print shop rejected this 5.5 × 8.5 in flyer. Use Image Size with resampling to set it to 300 ppi at the same print size, and convert it to CMYK. Add a 0.125 in bleed on every side with Canvas Size, anchored in the centre. Then move the Date so that every text layer is at least 112 px (0.375 in) from the canvas edges.',
+    setup: {
+      doc: { name: 'Market Flyer', w: 396, h: 612, ppi: 72 },
+      layers: [
+        { type: 'fill', name: 'Background', color: '#1f2933' },
+        { type: 'shape', name: 'Band', shape: 'rect', x: 0, y: 380, w: 396, h: 120, color: '#ffd23f' },
+        { type: 'text', name: 'Headline', text: 'FARMERS MARKET', x: 28, y: 70, size: 34, color: '#ffffff', font: 'Impact', weight: 400 },
+        { type: 'text', name: 'Date', text: 'SAT · MAY 18 · 8 AM', x: 6, y: 588, size: 18, color: '#ffd23f' },
+      ],
+      active: 'Date',
+    },
+    checks: [
+      { label: '300 ppi at 5.5 × 8.5 in (resampled)', test: app => { const d = app.state.doc; return d.ppi === 300 && [1650, 1725].some(w => Math.abs(d.w - w) <= 2) && [2550, 2625].some(h => Math.abs(d.h - h) <= 2); } },
+      { label: 'Converted to CMYK', test: app => app.state.doc.mode === 'CMYK' },
+      { label: '0.125 in bleed on every side (1725 × 2625 px)', test: app => Math.abs(app.state.doc.w - 1725) <= 2 && Math.abs(app.state.doc.h - 2625) <= 2 && app.state.doc.ppi === 300 },
+      { label: 'All text 112 px or more from the edges', test: app => textLayers(app).length === 2 && textLayers(app).every(t => inBox(app, t, 112)) && app.state.doc.w > 1000 },
+    ],
+  },
+  {
+    id: 'ps-color-grade', kind: 'modify', app: 'Photoshop', title: 'Cinematic Teal & Orange Grade', book: 'Teal Orange',
+    goal: 'Give this city skyline a cinematic teal-and-orange grade. Add a Color Balance adjustment. Push its Shadows toward cyan and blue (Cyan/Red −10 or lower, Yellow/Blue +10 or higher) and its Highlights toward red and yellow (Cyan/Red +10 or higher, Yellow/Blue −10 or lower). Add contrast with Brightness/Contrast at +20 or more, or with Levels using a black point of 10 or more. Put your grading layers in a group named Grade.',
+    setup: { doc: { name: 'Teal Orange', w: 1600, h: 900, ppi: 72 }, layers: [{ type: 'image', name: 'Background', src: 'city', x: 0, y: 0, w: 1600, h: 900 }], active: 'Background' },
+    checks: [
+      { label: 'Shadows pushed to teal (cyan + blue)', test: app => adjs(app, 'Color Balance').some(l => l.params.shadows[0] <= -10 && l.params.shadows[2] >= 10) },
+      { label: 'Highlights pushed to orange (red + yellow)', test: app => adjs(app, 'Color Balance').some(l => l.params.highlights[0] >= 10 && l.params.highlights[2] <= -10) },
+      { label: 'Contrast added', test: app => adjs(app, 'Brightness/Contrast').some(l => l.params.contrast >= 20) || adjs(app, 'Levels').some(l => l.params.black >= 10) },
+      { label: 'Grading layers grouped as "Grade"', test: app => { const a = adjs(app); return a.length >= 2 && a.every(l => (l.group || '').trim().toLowerCase() === 'grade'); } },
+    ],
+  },
+  {
+    id: 'ps-fix-mask', kind: 'fix', app: 'Photoshop', title: 'Repair a Broken Cutout', book: 'Broken Cutout',
+    goal: 'This product cutout is broken in three ways. The Mug\'s mask is inverted, so it hides the mug and shows the old background. The Shadow layer sits on top of the mug. The Backdrop is switched off. Fix all three without deleting any layer or mask, so the mug sits on the backdrop with its shadow underneath.',
+    setup: {
+      doc: { name: 'Broken Cutout', w: 1200, h: 900, ppi: 72 },
+      layers: [
+        { type: 'fill', name: 'Backdrop', color: '#f2efea', visible: false },
+        { type: 'image', name: 'Mug', src: 'mug', mask: { kind: 'poly', pts: IMAGES.mug.regions.subject.map(([u, v]) => [u * 1200, v * 900]), feather: 0, invert: true, strokes: [] } },
+        { type: 'pixel', name: 'Shadow', opacity: 45, fills: [{ color: '#000000', pts: ellipsePoly(571, 652, 240, 24), feather: 18 }] },
+      ],
+      active: 'Mug',
+    },
+    checks: [
+      { label: 'Mask shows the mug and hides the old background', test: app => maskFollows(app, PL(app, 'Mug'), app.q.regionPoly(PL(app, 'Mug'), 'subject'), { margin: 10 }) },
+      { label: 'Shadow sits between the Backdrop and the Mug', test: app => { const s = PL(app, 'Shadow'); return !!s && s.visible && above(app, PL(app, 'Mug'), s) && above(app, s, PL(app, 'Backdrop')); } },
+      { label: 'Backdrop visible again', test: app => !!PL(app, 'Backdrop')?.visible && stack(app).length === 3 },
+    ],
+  },
+  {
+    id: 'ps-color-swap', kind: 'modify', app: 'Photoshop', title: 'Recolor a Product to the Brand Color', book: 'Brand Mug',
+    goal: 'Marketing wants the red mug in the brand\'s teal. Select the mug with Select Subject, then add a Hue/Saturation adjustment layer; the active selection becomes its mask. Shift the hue so the red turns teal: +160 to +180, or −160 to −180. The table and the wall must keep their colours.',
+    setup: { doc: { name: 'Brand Mug', w: 1200, h: 900, ppi: 72 }, layers: [{ type: 'image', name: 'Background', src: 'mug' }], active: 'Background', tool: 'marquee' },
+    checks: (() => {
+      const bg = app => PL(app, 'Background');
+      const mug = app => app.q.regionPoly(bg(app), 'subject');
+      return [
+        { label: 'The mug turns teal', test: app => { const { inside } = regionSamples(app, mug(app), 10, 18); return inside.length > 10 && inside.every(([x, y]) => Math.abs(wrapHue(app.q.toneAt(bg(app), x, y).hue)) >= 160); } },
+        { label: 'Table and wall keep their colours', test: app => { if (!adjs(app, 'Hue/Saturation').length) return false; const { outside } = regionSamples(app, mug(app), 25, 30); return outside.every(([x, y]) => { const t = app.q.toneAt(bg(app), x, y); return Math.abs(wrapHue(t.hue)) <= 5 && Math.abs(t.sat) <= 10; }); } },
+        { label: 'Non-destructive: a Hue/Saturation layer, photo untouched', test: app => adjs(app, 'Hue/Saturation').length >= 1 && bg(app).destructive.length === 0 },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-remove-distractions', kind: 'fix', app: 'Photoshop', title: 'Clear the Beach for a Sunset Shot', book: 'Beach Sunset',
+    goal: 'The client wants this sunset beach empty. Remove the man standing on the right and the girl with her dog next to him, keeping the Background layer untouched. Add an empty layer named Cleanup. Select around each with a little room to spare, but not much (no more than 4× its area). Then use Content-Aware Fill on the Cleanup layer.',
+    setup: { doc: { name: 'Beach Day', w: 1600, h: 1000, ppi: 72 }, layers: [{ type: 'image', name: 'Background', src: 'beach' }], active: 'Background', tool: 'marquee' },
+    checks: (() => {
+      const bg = app => PL(app, 'Background');
+      const patches = app => stack(app).filter(l => l.visible && (l === bg(app) || (l.type === 'pixel' && above(app, l, bg(app))))).flatMap(l => l.patches.map(p => ({ ...p, layer: l })));
+      const coverFor = (app, name) => { const b = distractionBox(app, bg(app), name); return patches(app).filter(p => covers(app, p.pts, b)); };
+      return [
+        { label: 'The man removed', test: app => coverFor(app, 'man').length > 0 },
+        { label: 'The girl and her dog removed', test: app => coverFor(app, 'girl and dog').length > 0 },
+        { label: 'Done on a Cleanup layer; Background untouched', test: app => { const c = stack(app).find(l => l.name.trim().toLowerCase() === 'cleanup' && l.type === 'pixel'); return !!c && c.patches.length >= 2 && bg(app).patches.length === 0 && above(app, c, bg(app)); } },
+        { label: 'Tight selections (≤ 4× the object area)', test: app => ['man', 'girl and dog'].every(n => { const b = distractionBox(app, bg(app), n); const cs = coverFor(app, n); return cs.length > 0 && cs.every(p => app.q.polyArea(p.pts) <= 4 * b.w * b.h); }) },
+      ];
+    })(),
+  },
+  {
+    id: 'ps-poster', kind: 'build', app: 'Photoshop', title: 'Gig Poster', book: 'Gig Poster',
+    goal: 'Design a gig poster. Add a two-colour Gradient Fill layer under the Band photo, and set the Band layer to Multiply, Screen, Overlay or Soft Light so the gradient tints it. Add a headline of at least 110 px, centered horizontally in the top third. Add a line of details, such as the date or venue, at no more than half the headline size, in the bottom third. Give the headline a Drop Shadow or Stroke.',
+    setup: { doc: { name: 'Gig Poster', w: 1080, h: 1350, ppi: 72 }, layers: [{ type: 'fill', name: 'Background', color: '#ffffff' }, { type: 'image', name: 'Band', src: 'band' }], active: 'Background' },
+    checks: (() => {
+      const band = app => PL(app, 'Band');
+      const headline = app => textLayers(app).filter(t => t.visible && t.size >= 110).sort((a, b) => b.size - a.size)[0];
+      return [
+        { label: 'Two-colour gradient fill under the Band', test: app => stack(app).some(l => l.type === 'fill' && l.gradient && l.visible && l.gradient.colors[0] !== l.gradient.colors[1] && app.q.idx(l) < app.q.idx(band(app))) },
+        { label: 'Band blended so the gradient shows', test: app => ['multiply', 'screen', 'overlay', 'soft-light', 'hard-light', 'color', 'luminosity'].includes(band(app)?.blend) && band(app).visible },
+        { label: 'Headline 110 px+, centered, in the top third', test: app => { const h = headline(app); if (!h) return false; const [cx, cy] = textCenter(app, h); return Math.abs(cx - 540) <= 6 && cy < 450 && inBox(app, h, 0); } },
+        { label: 'Smaller details line in the bottom third', test: app => { const h = headline(app); return !!h && textLayers(app).some(t => t !== h && t.visible && t.size <= h.size / 2 && textCenter(app, t)[1] > 900 && inBox(app, t, 0)); } },
+        { label: 'Headline has a Drop Shadow or Stroke', test: app => { const h = headline(app); return !!h && !!(h.fx['drop shadow'] || h.fx.stroke); } },
+      ];
+    })(),
+  },
 ];
 
 export function evaluate(task, app, { strict = false } = {}) {
@@ -1238,4 +851,4 @@ export function evaluate(task, app, { strict = false } = {}) {
   });
 }
 
-export const APP_ORDER = ['Figma', 'Onshape', 'FL Studio', 'Excel', 'Excel practice'];
+export const APP_ORDER = ['FL Studio', 'Photoshop'];

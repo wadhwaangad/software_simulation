@@ -2,6 +2,7 @@ import { coachTurn } from './coach.js';
 import { learnerTurn, OPENERS, PERSONAS } from './learner.js';
 import { TASKS, evaluate } from './tasks.js';
 import { Workspace } from './workspace.js';
+import { photosReady } from './apps/raster-art.js';
 
 let workspace;
 let running = false;
@@ -57,6 +58,8 @@ export async function runBenchmarkEpisode(options) {
   running = true;
   try {
     signal?.throwIfAborted();
+    // Screenshots must show the real photos, not loading placeholders.
+    if (task.app === 'Photoshop') await photosReady();
     workspace.load(task);
     stage = 'grader';
     grade(task, workspace.app, result);

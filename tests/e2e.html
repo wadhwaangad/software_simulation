@@ -20,7 +20,7 @@ const saved = { s: localStorage.getItem('digitalCoachSettings.v3'), r: localStor
 localStorage.setItem('digitalCoachSettings.v3', JSON.stringify({ endpoint: 'http://localhost:9/v1', coachModel: 'mock/coach', learnerModel: 'mock/learner', coachContext: 'full', learnerVision: true, seed: 1 }));
 localStorage.removeItem('digitalCoachRuns.v3');
 
-for (const taskId of ['fl-beat', 'excel-vlookup', 'excel-fix-lookups', 'figma-cleanup-layers', 'onshape-fix-plate', 'fl-breakdown']) {
+for (const taskId of ['fl-beat', 'fl-trap', 'fl-cleanup', 'ps-retouch', 'ps-before-after', 'ps-thumbnail']) {
   f.src = '../index.html?run=' + taskId + '#' + taskId;
   await new Promise(r => f.addEventListener('load', r, { once: true }));
   const w = f.contentWindow;

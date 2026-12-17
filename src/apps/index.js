@@ -1,9 +1,7 @@
-import * as sheet from './sheet.js';
-import * as design from './design.js';
 import * as daw from './daw.js';
-import * as cad from './cad.js';
+import * as raster from './raster.js';
 
-const BY_APP = { Excel: sheet, Figma: design, 'FL Studio': daw, Onshape: cad };
+const BY_APP = { 'FL Studio': daw, Photoshop: raster };
 
 export function createApp(task, host) {
   const mod = BY_APP[task.app];

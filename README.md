@@ -2,26 +2,29 @@
 
 Digital Coach Lab is a browser testbed for AI coaches that guide people through desktop software. A learner works in a simulated application window. A vision model acting as the coach sees a screenshot of that window with every message and helps the learner finish a real task. Every task has a rubric that is checked live against the application's actual state.
 
-The catalog has 43 tasks across four apps. The first tasks for each app follow the Figma, Onshape, FL Studio and Excel examples in Appendix C of [DigitalCoach](https://arxiv.org/abs/2606.31980). The others cover more kinds of work, and many of them start from an existing file instead of a blank one.
+The catalog has 40 tasks across two apps: 20 for **FL Studio** and 20 for **Photoshop**. The first FL Studio tasks follow the examples in Appendix C of [DigitalCoach](https://arxiv.org/abs/2606.31980). The others cover more kinds of work, from a trap beat and a lo-fi loop to a sky replacement, a product cutout and a print-ready flyer. Many of them start from an existing project instead of a blank one.
 
 ## Task types
 
 Every task has a type. The type is shown next to the app badge, and you can run an evaluation across every task of one type.
 
-| Type | What the learner does | Excel | Figma | Onshape | FL Studio |
-| --- | --- | --- | --- | --- | --- |
-| **Build** | Create something new from a specification | 5 | 6 | 6 | 4 |
-| **Modify** | Change existing work to meet a new requirement | 1 | 2 | 1 | 3 |
-| **Fix** | Find and repair the mistakes in a broken file | 2 | 2 | 1 | 3 |
-| **Analyze** | Work out answers from the data | 4 | | | |
-| **Clean up** | Tidy and organize messy input | 1 | 1 | | |
-| **Present** | Format and chart results for an audience | 1 | | | |
+| Type | What the learner does | FL Studio | Photoshop |
+| --- | --- | --- | --- |
+| **Build** | Create something new from a specification | 8 | 7 |
+| **Modify** | Change existing work to meet a new requirement | 5 | 4 |
+| **Fix** | Find and repair the mistakes in a broken file | 5 | 7 |
+| **Clean up** | Tidy and organize a messy project | 1 | 1 |
+| **Deliver** | Prepare finished work for release or an audience | 1 | 1 |
 
-Fix tasks test diagnosis: the coach has to work out from the screenshot what is wrong, for example a rate reference that was filled down without `$`, holes that stop short of the bottom face, or two notes outside the key. Modify tasks test whether the coach keeps the existing work intact, for example by editing a sketch's dimensions instead of remodelling the part.
+Fix tasks test diagnosis: the coach has to work out from the screenshot what is wrong. Examples include two notes outside the key, a pad that muddies the bass, a horizon that is 3° off, an inverted layer mask, or a watermark set to Multiply over a dark photo. Modify tasks test whether the coach keeps the existing work intact. For example, the coach should raise only the pad by an octave, or recolor a product with a masked adjustment layer instead of painting over the photo.
 
 ## Example session
 
-Click **Watch an example session** in the coach panel, or **Watch an example** under *Evaluate a coach*. You don't need an API key. A scripted coach with preloaded instructions guides a learner through the paper's SUMIFS task in the real window. The learner makes a common mistake: it fills the formula right without `$` locks, so I2 shows 0. The coach diagnoses the mistake from the screen and explains mixed references. Each coach message is labelled with its coaching method from the paper (Plan, Direct instruction, Diagnosis, Explanation, Reflection and so on). Every step runs through the action API, so the rubric, event log and replay update just as they do in a real evaluation. The script is in `src/example.js`.
+Click **Watch an example session** in the coach panel, or **Watch an example** under *Evaluate a coach*. You don't need an API key. A scripted coach guides a learner through building a **140 BPM trap beat** in the real FL Studio window. A demo pointer glides to each control before it is used: step buttons, the Browser, the Piano roll, the Playlist, and the transport.
+
+Partway through, the learner makes a common mistake. Coming from house music, they put the snare on steps 5 and 13, and the beat sounds rushed. The coach diagnoses this from the screen and explains half-time feel. The learner then adds hats and an 808 that is locked to the kick, arranges four bars, switches to SONG mode, and presses play. The session ends with the finished beat playing.
+
+Each coach message is labelled with its coaching method from the paper (Plan, Direct instruction, Diagnosis, Explanation, Reflection and so on). Every step runs through the action API, so the rubric, event log and replay update just as they do in a real evaluation. The script is in `src/example.js`.
 
 ## What is simulated
 
@@ -29,16 +32,14 @@ Each app is a working, canvas-rendered model of the real tool, so what the coach
 
 | App | What works | Tasks |
 | --- | --- | --- |
-| **Excel** | Formula engine (≈70 functions incl. SUMIFS, VLOOKUP, INDEX/MATCH, XLOOKUP, TRIM/PROPER and other text functions, MEDIAN, RANK, SUMPRODUCT, PMT, IFS), cross-sheet references, `$` absolute refs, fill handle, copy/paste with reference shifting, point-mode formula entry, number formats, sort, PivotTables, charts | SUMIFS Revenue Analysis, VLOOKUP Price Lookup, Pivot Table & Charts, Fix the Commission Report, Repair Broken Lookups, Clean Up a Contact List, Answer Questions About Staff Data, Prepare a Report for Leadership, Loan Repayment Schedule, Add a Month to the Sales Tracker, 4 practice tasks |
-| **Figma** | Layers, frames, shapes, text, pen-tool paths with curves, groups, align, auto layout, constraints and resizing, components and variants, image fills, prototype interactions with a Smart Animate preview | Community Poster, Potion Bottle, Loading Animation, Responsive Card, Flower Vase, Fix Inconsistent Buttons, Fix a Header That Breaks When Resized, Make a Dark-Mode Variant, Organize a Messy Layers Panel, Mobile Login Screen, Click-Through Onboarding Prototype |
-| **Onshape** | Sketches on Top/Front/Right planes and offset planes (lines, rectangles, circles, slots, arc slots, dimensions), editing existing sketches, extrude (new/add/remove, blind/symmetric/through all), revolve, circular pattern, feature tree; exact ray-cast solid rendering | Saddle Bracket, Geneva Cam, Hub, Mounting Plate, Stepped Shaft, Control Knob, Apply a Design Change, Fix a Faulty Cover Plate |
-| **FL Studio** | Channel rack step sequencer, browser, piano roll (pitch, length, velocity), playlist arrangement, mixer routing, effects and faders, tempo, real WebAudio playback | Beat, Melody, Song Track, Mixer, Fix an Off-Beat Groove, Find the Wrong Notes, Transpose and Re-Tempo a Hook, Chord Progression, Stop the Mix Clipping, Add a Breakdown and a Fill |
+| **FL Studio** | Channel rack step sequencer with mute, pan and volume knobs and rename/delete; browser with 8 drums and 6 synths (incl. 808 and pluck); piano roll with ghost notes (pitch, length, velocity); pattern rename/clone/delete; playlist arrangement; mixer routing, effects and faders; tempo and swing; real WebAudio playback | Beat, Melody, Song Track, Mixer, Fix an Off-Beat Groove, Find the Wrong Notes, Transpose and Re-Tempo a Hook, Chord Progression, Stop the Mix Clipping, Add a Breakdown and a Fill, Trap Beat at 140, Lo-fi Chords with Swing, Turn a Chord into an Arpeggio, Write a Bass That Follows the Chords, Call and Response, Widen the Mix with Panning, Clear Up a Muddy Low End, Fix Stuck and Doubled Notes, Tidy a Messy Project, Get the Track Release-Ready |
+| **Photoshop** | Layers panel (visibility, opacity, 15 blend modes, drag to reorder, groups, clipping masks); layer masks from selections, brushes and gradients, with feather and invert; 9 adjustment layers; solid and gradient fill layers; marquee, Select Subject and Select Sky; spot healing and Content-Aware Fill; type and shapes; drop shadow, stroke and outer glow; free transform with Smart Objects; crop, canvas size, image size and color mode; export. 16 real CC0 photos, each with traced regions (subject, sky, blemishes, distractions) | Straighten a Crooked Horizon, Retouch a Portrait Non-Destructively, Replace a Dull Sky, Color Splash, Product Cutout on a Clean Backdrop, Organize a Messy Layer Stack, Adapt a Banner into a Square Post, Rescue a Dark Blue Photo, Double Exposure Portrait, Neon Sign Title, Fix an Invisible Watermark, Before / After Split, Video Thumbnail That Pops, Add a Soft Vignette, Prepare a Flyer for Print, Cinematic Teal & Orange Grade, Repair a Broken Cutout, Recolor a Product to the Brand Color, Clear the Beach for a Sunset Shot, Gig Poster |
 
-Rubrics only look at results: computed cell values and the formulas behind them, the layer tree and geometry, the notes, clips and routing, and the solid's volume sampled from the CAD model. They don't check which buttons were clicked, so any valid way of finishing a task passes.
+Rubrics only look at results. In FL Studio they check the notes, steps, clips, routing and levels. In Photoshop they check the layer stack and what each pixel actually receives: whether a mask follows the subject or sky, the net exposure, colour and saturation after every adjustment above a layer, whether heals cover each blemish, and the final document size and mode. They don't check which buttons were clicked, so any valid way of finishing a task passes.
 
 ## How the evaluation works
 
-Every change to an app goes through one action API, for example `enter {cell, text}`, `extrude {depth}` or `toggle_step {channel, steps}`. Mouse and keyboard input from a person goes through it, and so does the simulated learner, so both produce the same trace.
+Every change to an app goes through one action API, for example `toggle_step {channel, steps}`, `add_mask {layer}` or `spot_heal {x, y, size}`. Mouse and keyboard input from a person goes through it, and so does the simulated learner, so both produce the same trace.
 
 - **Human mode:** work in the window and chat with the coach on the right. The screenshot is attached automatically.
 - **Simulated learner:** an LLM role-plays a learner with a persona: *fast follower*, *curious novice* or *often gets stuck*.
@@ -74,16 +75,9 @@ python -m http.server 4173
 
 Open **Settings** and enter an endpoint and key for any OpenAI-compatible chat API that accepts images. The default is OpenRouter with `google/gemini-2.5-flash`. You can use a separate, cheaper model for the simulated learner. Requests go directly from the browser to the endpoint.
 
-## Eight-task coach benchmark
+## Coach benchmark
 
-The `pilot-v1` guided-practice comparison uses two public tasks from each simulator. It measures how much a coach improves task completion for a fixed simulated novice.
-
-| App | Tasks |
-| --- | --- |
-| Excel | Pivot Table & Charts, Repair Broken Lookups |
-| Figma | Fix Inconsistent Buttons, Click-Through Onboarding Prototype |
-| Onshape | Mounting Plate, Fix a Faulty Cover Plate |
-| FL Studio | Beat, Find the Wrong Notes |
+The `pilot-v3` guided-practice comparison uses all 40 tasks, 20 from each simulator. It measures how much a coach improves task completion for a fixed simulated novice. Each task has a fixed hint script in `benchmark/pilot.mjs` that serves as the scripted-coach baseline.
 
 Install Node 20 or newer, then install the locked dependencies and headless Chromium:
 
@@ -93,7 +87,7 @@ npm run benchmark:install-browser
 npm run benchmark -- --mock
 ```
 
-The offline mock replays reference actions through the real browser, screenshots, prompts and graders. Its scores verify the runner. For live performance measurements, set `OPENROUTER_API_KEY` in your environment and pass each coach as a separate argument. For example:
+The offline mock replays reference actions through the real browser, screenshots, prompts and graders, as many per turn as the learner persona allows. Its scores verify the runner: every condition should complete all 120 blocks. For live performance measurements, set `OPENROUTER_API_KEY` in your environment and pass each coach as a separate argument. For example:
 
 ```sh
 npm run benchmark -- --coach google/gemini-2.5-flash --coach openai/gpt-4o --out benchmark-results/comparison
@@ -101,7 +95,7 @@ npm run benchmark -- --coach google/gemini-2.5-flash --coach openai/gpt-4o --out
 
 Add `--plan` to inspect the schedule without making model calls or writing results. For another OpenAI-compatible service, use `--endpoint` and `BENCHMARK_API_KEY`. That endpoint must support images and serve every requested model including the pinned learner ID. To use an existing Chromium installation, pass `--browser "path/to/executable"`.
 
-Every task runs with seeds 17, 41 and 73. The learner is fixed at `openai/gpt-4o-mini-2024-07-18` with vision, a screen summary and at most four actions per turn for ten learner turns. Candidate coaches see the screenshot and learner actions. An independent learner and a fixed per-task hint script supply the two baselines. Two candidate coaches therefore produce 96 episodes across 24 matched task–seed blocks. Seeds are requested from the provider; exact model replies can vary between runs.
+Every task runs with seeds 17, 41 and 73. The learner is fixed at `openai/gpt-4o-mini-2024-07-18` with vision, a screen summary and at most four actions per turn for ten learner turns. Candidate coaches see the screenshot and learner actions. An independent learner and a fixed per-task hint script supply the two baselines. Two candidate coaches therefore produce 480 episodes across 120 matched task–seed blocks. Seeds are requested from the provider; exact model replies can vary between runs.
 
 Each output directory contains:
 
@@ -115,13 +109,13 @@ Repeat the same command with `--resume` to skip scored episodes and retry missin
 
 Start the server, then open these pages in a browser. You can also run them headless, for example with `chrome --headless=new --dump-dom <url>`.
 
-- `/tests/` checks the formula engine. It also checks every task:
+- `/tests/` checks every task:
   - no rubric item passes on the starting file;
   - the reference solution in `tests/solutions.js`, run only through the action API, passes every item;
   - working in the app never changes the task's starting file;
-  - common mistakes fail the right check, and alternative valid approaches pass (for example XLOOKUP instead of VLOOKUP, or auto layout instead of manual spacing).
+  - common mistakes fail the right check, and alternative valid approaches pass (for example Levels and Color Balance instead of Exposure and a Photo Filter). It also checks error messages, masks that follow their layer through transforms, and the scripted example.
 - `/tests/smoke.html` loads every task in the real page and fuzzes it with random clicks, drags, scrolls and keys, failing on any uncaught error.
-- `/tests/e2e.html` runs the full **Run evaluation** loop with the model API mocked, on six tasks across all four apps and several task types. The learner replays the reference solution. The test checks completion, telemetry, snapshots and run history, and restores your saved settings and history afterwards.
+- `/tests/e2e.html` runs the full **Run evaluation** loop with the model API mocked, on six tasks across both apps and several task types. The learner replays the reference solution. The test checks completion, telemetry, snapshots and run history, and restores your saved settings and history afterwards.
 
 ## Code map
 
@@ -130,7 +124,8 @@ index.html, css/app.css   page shell and styles
 src/main.js               page controller: tasks, rubric, chat, evaluation runs, panels
 src/workspace.js          canvas host: input routing, action dispatch, undo/redo, edit buffer, menus, screenshots; HeadlessHost for tests
 src/ui/kit.js             immediate-mode canvas painter with hit regions and widgets
-src/apps/                 sheet.js (+ formula.js), design.js, cad.js, daw.js — one module per simulated app
+src/apps/                 daw.js (FL Studio), raster.js (Photoshop) + raster-art.js (photo list, regions, loader)
+assets/photos/            CC0 photos for the Photoshop tasks, with CREDITS.md
 src/tasks.js              task catalog: task types, setups (blank or prebuilt files) and state-based rubric checks
 src/coach.js              coach prompt and turn
 src/learner.js            simulated learner personas, prompt and action parsing
@@ -147,4 +142,4 @@ The included workflow (`.github/workflows/pages.yml`) publishes the repository r
 
 ## Scope and attribution
 
-This is an independent task-level simulation. It is not a clone of Figma, Onshape, FL Studio or Excel, and it does not include the DigitalCoach recordings or transcripts. Task names follow the paper's appendix, and the instructions are paraphrased. The Blender examples are not included.
+This is an independent task-level simulation. It is not a clone of FL Studio or Photoshop, and it does not include the DigitalCoach recordings or transcripts. The first FL Studio task names follow the paper's appendix, and the instructions are paraphrased. The Photoshop tasks use 16 photos released under CC0 or into the public domain, from Wikimedia Commons (most of them originally from Unsplash and Pixabay). They show people and places from many parts of the world. `assets/photos/CREDITS.md` lists each photo's title, author and source page. They were cropped and resized; `coast.jpg` was rotated 3° for the straightening task, and blemishes were painted onto `portrait.jpg` for the retouching task. The studio logo is drawn in code.

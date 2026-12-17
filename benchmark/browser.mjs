@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
+import { PERSONAS } from '../src/learner.js';
 
 const origin = 'http://pilot.localhost';
 const root = new URL('../', import.meta.url);
@@ -9,7 +10,7 @@ export async function launchPilotBrowser({ endpoint, apiKey, executablePath, moc
   const browser = await chromium.launch({ executablePath, headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1200, height: 720 }, deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'UTC' });
-    let steps, cursor;
+    let steps, cursor, perTurn = 3;
     await page.route('**/*', async route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -21,7 +22,8 @@ export async function launchPilotBrowser({ endpoint, apiKey, executablePath, moc
             const learner = body.messages[0].content.startsWith('You are role-playing a human learner');
             let content = 'Look at your screen and continue with the next step.';
             if (learner) {
-              const actions = steps.slice(cursor, cursor + 3).map(([name, args]) => ({ name, args }));
+              // Replay as many reference steps as the persona may take in one turn.
+              const actions = steps.slice(cursor, cursor + perTurn).map(([name, args]) => ({ name, args }));
               cursor += actions.length;
               content = JSON.stringify({ say: 'Tried the next steps.', actions });
             }
@@ -35,9 +37,11 @@ export async function launchPilotBrowser({ endpoint, apiKey, executablePath, moc
           if (!response.ok) return route.fulfill({ status: response.status, json: { error: { message: 'Provider HTTP ' + response.status + ' for ' + body.model } } });
           return route.fulfill({ contentType: 'application/json', body: await response.text() });
         }
-        if (url.pathname !== '/benchmark/index.html' && !/^\/src\/(?:[\w-]+\/)*[\w-]+\.js$/.test(url.pathname)) return route.abort();
+        const photo = /^\/assets\/photos\/\w+\.jpg$/.test(url.pathname);
+        if (url.pathname !== '/benchmark/index.html' && !photo && !/^\/src\/(?:[\w-]+\/)*[\w-]+\.js$/.test(url.pathname)) return route.abort();
         const file = new URL('.' + url.pathname, root);
-        return route.fulfill({ body: await readFile(file), contentType: url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html' });
+        const contentType = photo ? 'image/jpeg' : url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html';
+        return route.fulfill({ body: await readFile(file), contentType });
       } catch (error) {
         return route.fulfill({ status: 502, json: { error: { message: 'Benchmark transport: ' + error.name } } }).catch(() => {});
       }
@@ -50,6 +54,7 @@ export async function launchPilotBrowser({ endpoint, apiKey, executablePath, moc
       async runEpisode(options) {
         steps = solutions?.[options.taskId];
         cursor = 0;
+        perTurn = (PERSONAS[options.persona] || PERSONAS.fast).maxActions;
         return page.evaluate(args => window.runBenchmarkEpisode(args), { ...options, endpoint: origin + '/api' });
       },
     };

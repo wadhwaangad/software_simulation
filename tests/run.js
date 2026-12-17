@@ -1,4 +1,3 @@
-import { Evaluator, parse, shiftFormula, formatValue, isErr } from '../src/apps/formula.js';
 import { HeadlessHost, Workspace } from '../src/workspace.js';
 import { Session } from '../src/session.js';
 import { TASKS, evaluate, KINDS } from '../src/tasks.js';
@@ -12,80 +11,13 @@ const ok = (cond, name, detail = '') => {
   out.push(`${cond ? 'PASS' : 'FAIL'}  ${name}${!cond && detail ? '  — ' + detail : ''}`);
 };
 
-// ------------------------------------------------------------ formula engine
-{
-  const cells = {
-    A1: 'Region', B1: 'Q', C1: 'Rev',
-    A2: 'West', B2: 'Q1', C2: '100',
-    A3: 'East', B3: 'Q2', C3: '250',
-    A4: 'West', B4: 'Q2', C4: '50',
-    D1: '=SUM(C2:C4)', D2: '=SUMIFS(C2:C4,A2:A4,"West",B2:B4,"Q2")', D3: '=SUM(A2:C4)',
-    D4: '=AVERAGE(C2:C4)', D5: '=IF(C3>200,"big","small")', D6: '=VLOOKUP("East",A2:C4,3,FALSE)',
-    D7: '=C2/0', D8: '=D9', D9: '=D8', D10: '=SUMIF(A2:A4,"West",C2:C4)', D11: '=COUNTIF(C2:C4,">=100")',
-    D12: '=-2^2', D13: '="a"&1+1', D14: '=INDEX(A2:A4,MATCH(MAX(C2:C4),C2:C4,0))', D15: '=Other!A1*2',
-    D16: '=ROUND(10/3,2)', D17: '=VLOOKUP("Zed",A2:C4,2,FALSE)', D18: '=NOPE(1)', D19: '=10%*50', D20: '=MAX(C2:C4)-MIN(C2:C4)', D21: '=SUMIFS(C:C,A:A,"West",B:B,"Q2")', D22: '=SUM(Other!A:A)',
-  };
-  const ev = new Evaluator([{ name: 'Sheet1', cells }, { name: 'Other', cells: { A1: '21' } }]);
-  const v = ref => { const m = /^([A-Z])(\d+)$/.exec(ref); return ev.value('Sheet1', Number(m[2]) - 1, m[1].charCodeAt(0) - 65); };
-  ok(v('D1') === 400, 'SUM over a column range');
-  ok(v('D2') === 50, 'SUMIFS with two criteria');
-  ok(v('D3') === 400, 'SUM over a 2D range skips text');
-  ok(Math.abs(v('D4') - 133.333) < 0.01, 'AVERAGE');
-  ok(v('D5') === 'big', 'IF with strings');
-  ok(v('D6') === 250, 'VLOOKUP exact');
-  ok(isErr(v('D7')) && v('D7').err === '#DIV/0!', 'division by zero error');
-  ok(isErr(v('D8')) && v('D8').err === '#CIRC!', 'circular reference detected');
-  ok(v('D10') === 150, 'SUMIF');
-  ok(v('D11') === 2, 'COUNTIF with operator criterion');
-  ok(v('D12') === 4, 'unary minus binds tighter than ^ (Excel semantics)');
-  ok(v('D13') === 'a2', 'concatenation precedence');
-  ok(v('D14') === 'East', 'INDEX/MATCH');
-  ok(v('D15') === 42, 'cross-sheet reference');
-  ok(v('D16') === 3.33, 'ROUND');
-  ok(isErr(v('D17')) && v('D17').err === '#N/A', 'VLOOKUP miss is #N/A');
-  ok(isErr(v('D18')) && v('D18').err === '#NAME?', 'unknown function is #NAME?');
-  ok(Math.abs(v('D19') - 5) < 1e-9, 'percent literal');
-  ok(v('D20') === 200, 'MAX - MIN');
-  ok(shiftFormula('=SUM(B2:D2)', 1, 0) === '=SUM(B3:D3)', 'relative refs shift on fill down');
-  ok(v('D21') === 50, 'whole-column ranges (C:C) in SUMIFS');
-  ok(v('D22') === 21, 'sheet-qualified whole-column range');
-  ok(shiftFormula('=SUMIFS(E:E,$B:$B,G2)', 1, 1) === '=SUMIFS(F:F,$B:$B,H3)', 'column ranges shift horizontally only');
-  ok(shiftFormula('=$A$1+A$1+$A1+A1', 2, 1) === '=$A$1+B$1+$A3+B3', 'absolute/mixed refs respected');
-  ok(shiftFormula('=VLOOKUP($B2,Prices!$A$2:$E$7,3,FALSE)', 3, 0) === '=VLOOKUP($B5,Prices!$A$2:$E$7,3,FALSE)', 'sheet-qualified refs shift');
-  ok(shiftFormula('="B2"&B2', 1, 0) === '="B2"&B3', 'string literals are not shifted');
-  ok(formatValue(1234.5, { num: 'currency' }) === '$1,234.50', 'currency format');
-  ok(formatValue(0.25, { num: 'percent' }) === '25%', 'percent format');
-  let threw = false;
-  try { parse('SUM(1,'); } catch { threw = true; }
-  ok(threw, 'syntax errors are reported');
-
-  const more = {
-    A1: '  aLICE   smith ', A2: "erin o'neil", A3: 'Hello World', B1: '4', B2: '9', B3: '1', B4: '7',
-    C1: '=TRIM(A1)', C2: '=PROPER(TRIM(A1))', C3: '=PROPER(A2)', C4: '=LEFT(A3,5)', C5: '=RIGHT(A3,5)', C6: '=MID(A3,7,3)',
-    C7: '=FIND("World",A3)', C8: '=SUBSTITUTE(A3,"World","There")', C9: '=MEDIAN(B1:B4)', C10: '=LARGE(B1:B4,2)', C11: '=SMALL(B1:B4,1)',
-    C12: '=RANK(9,B1:B4)', C13: '=SUMPRODUCT(B1:B2,B3:B4)', C14: '=ROUND(-PMT(0.06/12,24,25000),2)', C15: '=MOD(-7,3)', C16: '=ROUNDUP(2.01,0)',
-    C17: '=IFS(B1>5,"big",B1>2,"mid",TRUE,"small")', C18: '=MAXIFS(B1:B4,B1:B4,"<8")', C19: '=TEXTJOIN("-",TRUE,B1:B4)', C20: '=ISNUMBER(B1)', C21: '=INT(-2.5)', C22: '=VALUE(" 42 ")',
-  };
-  const ev2 = new Evaluator([{ name: 'S', cells: more }]);
-  const w = ref => { const m = /^([A-Z])(\d+)$/.exec(ref); return ev2.value('S', Number(m[2]) - 1, m[1].charCodeAt(0) - 65); };
-  ok(w('C1') === 'aLICE smith', 'TRIM collapses inner spaces', w('C1'));
-  ok(w('C2') === 'Alice Smith', 'PROPER(TRIM())', w('C2'));
-  ok(w('C3') === "Erin O'Neil", 'PROPER capitalizes after an apostrophe', w('C3'));
-  ok(w('C4') === 'Hello' && w('C5') === 'World' && w('C6') === 'Wor', 'LEFT / RIGHT / MID');
-  ok(w('C7') === 7 && w('C8') === 'Hello There', 'FIND / SUBSTITUTE');
-  ok(w('C9') === 5.5 && w('C10') === 7 && w('C11') === 1 && w('C12') === 1, 'MEDIAN / LARGE / SMALL / RANK');
-  ok(w('C13') === 4 * 1 + 9 * 7, 'SUMPRODUCT', String(w('C13')));
-  ok(w('C14') === 1108.02, 'PMT matches Excel', String(w('C14')));
-  ok(w('C15') === 2 && w('C16') === 3 && w('C21') === -3, 'MOD / ROUNDUP / INT follow Excel signs');
-  ok(w('C17') === 'mid' && w('C18') === 7, 'IFS / MAXIFS');
-  ok(w('C19') === '4-9-1-7' && w('C20') === true && w('C22') === 42, 'TEXTJOIN / ISNUMBER / VALUE');
-}
-
 // ------------------------------------------------------------------ tasks
 ok(new Set(TASKS.map(t => t.id)).size === TASKS.length, 'task ids are unique');
+ok(Object.values(SOLUTIONS).every(steps => steps.every(st => Array.isArray(st) && typeof st[0] === 'string')), 'every reference step is a plain [action, args] pair (the benchmark mock replays them)');
 ok(TASKS.every(t => KINDS[t.kind]), 'every task has a known type', TASKS.filter(t => !KINDS[t.kind]).map(t => t.id).join(', '));
 ok(Object.keys(KINDS).every(k => TASKS.some(t => t.kind === k)), 'every task type has tasks');
-for (const app of ['Excel', 'Figma', 'Onshape', 'FL Studio']) {
+for (const app of ['FL Studio', 'Photoshop']) {
+  ok(TASKS.filter(t => t.app === app).length === 20, `${app} has 20 tasks`);
   const kinds = new Set(TASKS.filter(t => t.app === app).map(t => t.kind));
   ok(kinds.size >= 3, `${app} offers at least three task types`, [...kinds].join(', '));
 }
@@ -105,6 +37,7 @@ for (const task of TASKS) {
   }
   ok(!stepErr, `${task.id}: reference solution runs through the action API`, stepErr);
   const after = evaluate(task, host.app, { strict: true });
+  host.app.dispose?.();
   ok(JSON.stringify(task.setup) === pristine, `${task.id}: working in the app leaves the task's starting file untouched`);
   ok(after.every(Boolean), `${task.id}: reference solution passes every check`, task.checks.map((c, i) => (after[i] ? '✓ ' : '✗ ') + c.label).join(' | '));
 }
@@ -114,69 +47,78 @@ for (const task of TASKS) {
 // pass: common mistakes must fail the right check, and other valid ways of
 // doing the task must pass.
 {
-  const chartFromRange = pairs => [
-    ...pairs.flatMap(([region, amount], i) => [
-      ['enter', { cell: 'K' + (i + 1), text: region }],
-      ['enter', { cell: 'L' + (i + 1), text: String(amount) }],
-    ]),
-    ['insert_chart', { type: 'bar', range: 'K1:L' + pairs.length }],
-  ];
+  const S = id => SOLUTIONS[id];
+  const without = (id, ...names) => S(id).filter(st => typeof st === 'function' || !names.includes(st[0]));
   const cases = [
-    ['excel-pivot', 'correct region labels with incorrect amounts fail the chart check', [
-      ...SOLUTIONS['excel-pivot'].filter(([name]) => name !== 'insert_chart'),
-      ...chartFromRange([['North', 6000], ['South', 0], ['East', 0], ['West', 0]])], [true, false, true, true, true]],
-    ['excel-pivot', 'a correctly ordered label/value pairing works in any region order', [
-      ...chartFromRange([['West', 15840], ['East', 12060], ['North', 10640], ['South', 12560]])], [false, true, false, false, false]],
-    ['excel-pivot', 'a chart based on edited sales is checked against the original assignment', [
-      ['enter', { cell: 'F2', text: '1' }], ...SOLUTIONS['excel-pivot']], [true, false, true, true, true]],
+    // ---- FL Studio
     ['fl-beat', 'claps on beats one and three miss the backbeat', [
-      ...SOLUTIONS['fl-beat'], ['toggle_step', { channel: 'Clap', steps: [5, 13, 1, 9] }]], [false, true, true]],
+      ...S('fl-beat'), ['toggle_step', { channel: 'Clap', steps: [5, 13, 1, 9] }]], [false, true, true]],
     ['fl-beat', 'clap and snare can share the backbeat and add fills', [
-      ...SOLUTIONS['fl-beat'], ['toggle_step', { channel: 'Clap', steps: [13, 16] }],
+      ...S('fl-beat'), ['toggle_step', { channel: 'Clap', steps: [13, 16] }],
       ['toggle_step', { channel: 'Snare', step: 13 }]], [true, true, true]],
-    ['excel-fix-commission', 'unlocked rate reference still fails', [
-      ['enter', { cell: 'C2', text: '=B2*G1' }], ['fill_down', { range: 'C2:C7' }], ['enter', { cell: 'B9', text: '=SUM(B2:B7)' }],
-      ['enter', { cell: 'D2', text: '=B2/$B$9' }], ['fill_down', { range: 'D2:D7' }]], [false, true, true, false]],
-    ['excel-fix-lookups', 'XLOOKUP is an equally valid repair', [
-      ['enter', { cell: 'C2', text: '=XLOOKUP(A2,Catalog!$A$2:$A$9,Catalog!$B$2:$B$9)' }], ['enter', { cell: 'D2', text: '=XLOOKUP(A2,Catalog!$A$2:$A$9,Catalog!$C$2:$C$9)' }],
-      ['fill_down', { range: 'C2:D9' }], ['enter', { cell: 'E10', text: '=SUM(E2:E9)' }]], [true, true, true, true]],
-    ['excel-clean-contacts', 'typed-in values are not formulas', [
-      ...['Alice Smith', 'Bob Jones', 'Carla Diaz', 'Dev Patel', 'Erin O\'Neil', 'Frank Li', 'Grace Kim', 'Hiro Tanaka'].map((n, i) => ['enter', { cell: 'D' + (i + 2), text: n }]),
-      ['enter', { cell: 'I1', text: '4' }]], [true, false, false, false, false]],
-    ['excel-analyze-staff', 'typed answers do not count', [['enter', { cell: 'H2', text: '100500' }], ['enter', { cell: 'H5', text: '=MEDIAN(C2:C13)' }]], [false, false, false, true, false]],
-    ['excel-present-report', 'averaging the monthly margins is wrong', [
-      ['enter', { cell: 'D2', text: '=B2-C2' }], ['enter', { cell: 'E2', text: '=D2/B2' }], ['fill_down', { range: 'D2:E13' }],
-      ['enter', { cell: 'B14', text: '=SUM(B2:B13)' }], ['fill_right', { range: 'B14:D14' }], ['enter', { cell: 'E14', text: '=AVERAGE(E2:E13)' }]], [true, false, false, false, false, false]],
-    ['excel-modify-tracker', 'sorting only the Region column scrambles the rows', [
-      ['enter', { cell: 'E2', text: '=VLOOKUP(A2,April!$A$2:$B$6,2,FALSE)' }], ['fill_down', { range: 'E2:E6' }],
-      ['enter', { cell: 'F2', text: '=SUM(B2:E2)' }], ['fill_down', { range: 'F2:F6' }], ['sort', { range: 'A2:A6', by: 'A', order: 'desc' }]], [true, true, false, false]],
-    ['figma-fix-buttons', 'auto layout is an equally valid fix', [
-      ['select', { layers: ['Save', 'Share', 'Export'] }], ['set_props', { w: 120, h: 40 }], ['set_fill', { color: '#0d99ff' }],
-      ['auto_layout', { direction: 'horizontal', gap: 16, padding: 0 }]], [true, true, true, true]],
-    ['figma-fix-header', 'resizing without constraints breaks the layout', [['select', { layers: ['Header'] }], ['resize_frame', { w: 800 }]], [false, false, false]],
-    ['figma-dark-mode', 'recoloring the original instead of a copy', [['select', { layers: ['Light'] }], ['set_fill', { color: '#111111' }], ['set_props', { name: 'Dark' }]], [true, true, false, false]],
-    ['onshape-fix-plate', 'a 10 mm blind cut goes through but is not Through all', [
-      ['edit_sketch', { sketch: 'Sketch 1' }], ['dimension', { entity: 1, field: 'x', value: -40 }], ['dimension', { entity: 1, field: 'y', value: -25 }], ['finish_sketch', {}],
-      ['delete_feature', { feature: 'Extrude 2' }], ['extrude', { sketch: 'Sketch 2', operation: 'remove', depth: 10 }]], [true, true, false]],
-    ['onshape-modify-bracket', 'widening without re-centering', [['edit_sketch', { sketch: 'Sketch 1' }], ['dimension', { entity: 1, field: 'width', value: 90 }], ['finish_sketch', {}]], [false, false, false]],
-    ['onshape-plate', 'patterned corner holes count the same', [
-      ['start_sketch', { plane: 'Top' }], ['sketch_rect', { from: [-50, -30], to: [50, 30] }], ['finish_sketch', {}], ['extrude', { depth: 8 }],
-      ['start_sketch', { plane: 'Top' }], ['sketch_circle', { center: [0, 0], diameter: 30 }], ['finish_sketch', {}], ['extrude', { operation: 'remove', end: 'through_all' }],
-      ['start_sketch', { plane: 'Top' }], ['sketch_circle', { center: [40, 20], diameter: 6 }], ['sketch_circle', { center: [-40, -20], diameter: 6 }], ['finish_sketch', {}],
-      ['extrude', { operation: 'remove', end: 'through_all' }], ['start_sketch', { plane: 'Top' }], ['sketch_circle', { center: [-40, 20], diameter: 6 }], ['sketch_circle', { center: [40, -20], diameter: 6 }],
-      ['finish_sketch', {}], ['extrude', { operation: 'remove', end: 'through_all' }]], [true, true, true, true]],
     ['fl-chords', 'chords in the wrong order', [['add_channel', { instrument: 'Piano' }],
       ...[[1, ['C4', 'E4', 'G4']], [5, ['F3', 'A3', 'C4']], [9, ['A3', 'C4', 'E4']], [13, ['G3', 'B3', 'D4']]].flatMap(([s, ns]) => ns.map(p => ['add_note', { channel: 'Piano', pitch: p, start: s, length: 4 }]))], [true, false, true, false]],
     ['fl-fix-bassline', 'moving a correct note too', [['edit_note', { channel: 'Bass synth', pitch: 'E2', start: 7, new_pitch: 'F2' }], ['edit_note', { channel: 'Bass synth', pitch: 'A2', start: 15, new_pitch: 'A#2' }], ['edit_note', { channel: 'Bass synth', pitch: 'G2', start: 13, new_pitch: 'G#2' }]], [true, true, false]],
     ['fl-breakdown', 'deleting all drums is not a breakdown', [...[1, 2, 3, 4, 5, 6, 7, 8].map(bar => ['delete_clip', { track: 1, bar }])], [false, false, false]],
     ['fl-fix-mix', 'muting a channel to stop clipping', [['set_insert_volume', { insert: 'Master', db: 0 }], ...[1, 2, 4, 5].map(i => ['set_insert_volume', { insert: i, level: 0 }])], [false, false, false]],
+    ['fl-trap', 'a house backbeat (snare on 5 and 13) is not half-time', [
+      ...S('fl-trap').filter(([n, a]) => !(n === 'toggle_step' && a.channel === 'Snare')), ['toggle_step', { channel: 'Snare', steps: [5, 13] }]], [true, false, true, true, true]],
+    ['fl-trap', 'an 808 that misses the kick fails', [
+      ...S('fl-trap').filter(([n, a]) => a.channel !== '808'), ['add_note', { channel: '808', pitch: 'C2', start: 1, length: 2 }], ['add_note', { channel: '808', pitch: 'C2', start: 3, length: 2 }], ['add_note', { channel: '808', pitch: 'C2', start: 9, length: 2 }]], [true, true, true, true, false]],
+    ['fl-lofi', 'triads are not seventh chords', [['set_tempo', { bpm: 85 }], ['set_swing', { percent: 40 }], ['add_channel', { instrument: 'Pad' }],
+      ...[[1, ['D3', 'F3', 'A3']], [17, ['G3', 'B3', 'D4']], [33, ['C3', 'E3', 'G3']], [49, ['A2', 'C3', 'E3']]].flatMap(([start, ns]) => ns.map(pitch => ['add_note', { channel: 'Pad', pitch, start, length: 16, velocity: 60 }]))], [true, true, false, false]],
+    ['fl-arp', 'a fast arpeggio with a wrong note fails the chord-tone check', [
+      ...S('fl-arp').filter(([n, a]) => !(n === 'add_note' && a.start === 6)), ['add_note', { channel: 'Pluck', pitch: 'D4', start: 6, length: 1 }]], [true, false, true]],
+    ['fl-bass-follow', 'a bass line in the wrong octave', [
+      ...[['A2', 'E3'], ['F2', 'C3'], ['C3', 'G3'], ['G2', 'D3']].flatMap(([r, f], b) => [['add_note', { channel: 'Bass synth', pitch: r, start: b * 16 + 1, length: 6 }], ['add_note', { channel: 'Bass synth', pitch: f, start: b * 16 + 9, length: 4 }]])], [true, true, true, false]],
+    ['fl-call-response', 'answering on top of the call', [
+      ...[['D5', 1, 2], ['E5', 3, 2], ['D5', 5, 2], ['B4', 7, 2], ['C5', 9, 8]].map(([pitch, start, length]) => ['add_note', { channel: 'Piano', pitch, start, length }])], [false, true, false, true]],
+    ['fl-stereo', 'panning everything the same way', [
+      ['set_channel_pan', { channel: 'Hat', pan: 40 }], ['set_channel_pan', { channel: 'Perc', pan: 40 }], ['set_channel_pan', { channel: 'Kick', pan: 30 }], ...S('fl-stereo').slice(2)], [true, false, false, true]],
+    ['fl-fix-mud', 'moving the bass instead of the pad', [
+      ...[['C2', 1, 'C3'], ['C2', 9, 'C3'], ['D#2', 13, 'D#3']].map(([pitch, start, new_pitch]) => ['edit_note', { channel: 'Bass synth', pitch, start, new_pitch }]), ...S('fl-fix-mud').slice(6)], [false, true, true]],
+    ['fl-fix-overlap', 'deleting the quiet note loses the melody', [
+      ['delete_note', { channel: 'Lead synth', pitch: 'C5', start: 3 }], ['edit_note', { channel: 'Lead synth', pitch: 'E5', start: 5, length: 4 }], ['delete_note', { channel: 'Lead synth', pitch: 'G5', start: 9 }]], [true, true, true, false]],
+    ['fl-cleanup', 'deleting a used channel is not cleanup', [['delete_channel', { channel: 'Perc' }], ['delete_channel', { channel: 'Clap' }], ['delete_channel', { channel: 'Hat' }]], [false, false, false, false]],
+    ['fl-release', 'a crash at bar 1 still leaves the empty bars', [...S('fl-release').slice(5)], [false, true, true, true, true]],
+    // ---- Photoshop
+    ['ps-straighten', 'rotating the wrong way', [['transform', { layer: 'Background', rotate: -3 }], ['crop', { x: 64, y: 40, width: 1472, height: 920 }]], [false, true, true]],
+    ['ps-straighten', 'cropping too little leaves transparent corners', [['transform', { layer: 'Background', rotate: 3 }], ['crop', { x: 16, y: 10, width: 1568, height: 980 }]], [true, false, true]],
+    ['ps-retouch', 'healing straight on the photo is destructive', [['select_tool', { tool: 'heal' }],
+      ...[[420, 212], [820, 750], [150, 788], [300, 1000], [470, 350]].map(([x, y]) => ['spot_heal', { x, y, size: 30 }])], [false, true, false, true]],
+    ['ps-retouch', 'a huge brush over the eye is not precise', [...S('ps-retouch'), ['spot_heal', { x: 200, y: 475, size: 120 }]], [true, true, true, false]],
+    ['ps-sky', 'an unclipped photo filter also tints the sky', [...without('ps-sky', 'add_adjustment'), ['select_layer', { layer: 'Sunset Sky' }], ['add_adjustment', { type: 'Photo Filter', filter: 'Warming (85)', density: 40 }]], [true, true, false]],
+    ['ps-sky', 'a rectangle is not the ridge line', [['select', { shape: 'rect', x: 0, y: 0, width: 1600, height: 380 }], ['add_mask', { layer: 'Sunset Sky' }], ...S('ps-sky').slice(3)], [false, true, true]],
+    ['ps-color-splash', 'forgetting to invert turns only the umbrella grey', [S('ps-color-splash')[0], ['add_adjustment', { type: 'Black & White' }]], [true, false, false]],
+    ['ps-cutout', 'a dark backdrop and no shadow', [['select_subject', {}], ['add_mask', { layer: 'Product' }], ['add_fill_layer', { kind: 'solid', color: '#202020' }], ['reorder_layer', { layer: 'Color Fill 1', to: 'bottom' }], S('ps-cutout').at(-1)], [true, false, false, true]],
+    ['ps-cleanup-layers', 'deleting the visible title too', [['delete_layer', { layer: 'Layer 7' }], ['delete_layer', { layer: 'Layer 2' }], ['delete_layer', { layer: 'Layer 4' }]], [true, false, false, false]],
+    ['ps-social-square', 'stretching the photo to the square', [['canvas_size', { width: 1080, height: 1080 }], ['transform', { layer: 'Photo', x: 0, y: 0, width: 1080, height: 1080 }], ['align', { layer: 'Title', horizontal: 'center' }], ['transform', { layer: 'Logo', x: 660, y: 900 }]], [true, false, true, true]],
+    ['ps-social-square', 'scaling up a plain photo makes it soft', [...without('ps-social-square', 'convert_to_smart').filter(st => typeof st === 'function' || st[1].scale === undefined), ['transform', { layer: 'Photo', scale: 50 }], ['transform', { layer: 'Photo', scale: 80 }], ['transform', { layer: 'Photo', x: -420, y: 0 }]], [true, false, true, true]],
+    ['ps-fix-exposure', 'Image ▸ Adjustments bakes the fix into the photo', [['image_adjustment', { layer: 'Background', type: 'Exposure', exposure: 1.3 }], ['image_adjustment', { layer: 'Background', type: 'Photo Filter', density: 50 }]], [true, true, false]],
+    ['ps-fix-exposure', 'Levels and Color Balance are an equally valid fix', [['add_adjustment', { type: 'Levels', white: 110, gamma: 1.2 }], ['add_adjustment', { type: 'Color Balance' }], ['set_adjustment', { layer: 'Color Balance 1', tone: 'midtones', cyan_red: 40, yellow_blue: -40 }],
+      ['set_adjustment', { layer: 'Color Balance 1', tone: 'shadows', cyan_red: 30, yellow_blue: -40 }], ['set_adjustment', { layer: 'Color Balance 1', tone: 'highlights', cyan_red: 30, yellow_blue: -40 }]], [true, true, true]],
+    ['ps-double-exposure', 'Multiply instead of Screen', [...S('ps-double-exposure'), ['set_layer', { layer: 'Forest', blend: 'multiply' }]], [false, true, true]],
+    ['ps-neon', 'a glow in a clashing colour', [...S('ps-neon'), ['add_style', { layer: 'OPEN LATE', style: 'outer glow', color: '#3ec8ff' }]], [true, true, false, true]],
+    ['ps-fix-watermark', 'squashing the logo to fit', [['set_layer', { layer: 'Logo', blend: 'screen', opacity: 60 }], ['transform', { layer: 'Logo', width: 320, height: 60, x: 1232, y: 800 }]], [true, true, false, true]],
+    ['ps-before-after', 'saturating the original photo instead of the copy', [['add_adjustment', { type: 'Hue/Saturation', saturation: 35 }], ['duplicate_layer', { layer: 'Photo', name: 'After' }], ['select', { shape: 'rect', x: 800, y: 0, width: 800, height: 1000 }], ['add_mask', { layer: 'After' }]], [true, false, true, false]],
+    ['ps-thumbnail', 'an unclipped vibrance also changes the creator', [...without('ps-thumbnail', 'add_adjustment'), ['select_layer', { layer: 'Creator' }], ['add_adjustment', { type: 'Vibrance', vibrance: 50 }]], [true, true, true, false, true]],
+    ['ps-thumbnail', 'exporting a PNG at the wrong size', [...without('ps-thumbnail', 'export'), ['export', { format: 'PNG', width: 1920 }]], [true, true, true, true, false]],
+    ['ps-vignette', 'a hard-edged vignette', [['select', { shape: 'ellipse', x: 160, y: 100, width: 1280, height: 800 }], ['invert_selection', {}], ['add_fill_layer', { kind: 'solid', color: '#000000', name: 'Vignette' }], ['set_layer', { layer: 'Vignette', opacity: 45 }]], [true, true, false, true]],
+    ['ps-print-flyer', 'changing ppi without resampling', [['image_size', { ppi: 300, resample: false }], ['set_mode', { mode: 'CMYK' }]], [false, true, false, false]],
+    ['ps-color-grade', 'the grade backwards (orange shadows, teal highlights)', [['add_adjustment', { type: 'Color Balance' }], ['set_adjustment', { layer: 'Color Balance 1', tone: 'shadows', cyan_red: 20, yellow_blue: -20 }], ['set_adjustment', { layer: 'Color Balance 1', tone: 'highlights', cyan_red: -20, yellow_blue: 20 }], ...S('ps-color-grade').slice(3)], [false, false, true, true]],
+    ['ps-fix-mask', 'deleting the mask instead of inverting it', [['delete_mask', { layer: 'Mug' }], ...S('ps-fix-mask').slice(1)], [false, true, true]],
+    ['ps-color-swap', 'a global hue shift recolours the whole scene', [['add_adjustment', { type: 'Hue/Saturation', hue: 170 }]], [true, false, true]],
+    ['ps-remove-distractions', 'one giant selection is not precise', [['new_layer', { name: 'Cleanup' }], ['select', { shape: 'rect', x: 1150, y: 600, width: 300, height: 340 }], ['content_aware_fill', {}],
+      ['select', { shape: 'rect', x: 1100, y: 650, width: 300, height: 250 }], ['content_aware_fill', {}]], [true, true, true, false]],
+    ['ps-poster', 'a headline tucked in the corner', [...without('ps-poster', 'align'), ['align', { layer: 'Details', horizontal: 'center' }]], [true, true, false, true, true]],
   ];
   for (const [id, name, steps, expected] of cases) {
     const task = TASKS.find(t => t.id === id);
     const host = new HeadlessHost(task);
     let stepErr = null;
-    for (const [a, args] of steps) { const r = host.act(a, args); if (!r.ok && !stepErr) stepErr = `${a} → ${r.error}`; }
+    for (const st of steps) { const [a, args] = typeof st === 'function' ? st(host.app) : st; const r = host.act(a, args); if (!r.ok && !stepErr) stepErr = `${a} → ${r.error}`; }
     const got = evaluate(task, host.app, { strict: true });
+    host.app.dispose?.();
     ok(!stepErr && got.every((g, i) => g === expected[i]), `${id}: ${name}`, stepErr || task.checks.map((c, i) => `${got[i] ? '✓' : '✗'}${got[i] === expected[i] ? '' : '(!)'} ${c.label}`).join(' | '));
   }
 }
@@ -184,39 +126,59 @@ for (const task of TASKS) {
 // ------------------------------------------------- scripted example session
 {
   const task = TASKS.find(t => t.id === EXAMPLE.task);
-  ok(!!task, 'example: task exists');
+  ok(!!task && task.app === 'FL Studio', 'example: task exists and is an FL Studio task');
   const host = new HeadlessHost(task);
-  const v = ref => { const m = /^([A-Z])(\d+)$/.exec(ref); return host.app.q.evaluator().value('Sales', Number(m[2]) - 1, m[1].charCodeAt(0) - 65); };
+  const snare = () => [...(host.app.q.pattern(host.app.state.current).steps[host.app.state.channels.find(c => c.name === 'Snare').id] || [])];
   const seen = [];
-  let err = null;
+  let err = null, located = 0, total = 0; const lost = [];
   EXAMPLE.steps.forEach((step, i) => {
-    for (const [name, args] of step.actions) { const r = host.act(name, args); if (!r.ok && !err) err = `step ${i + 1} ${name} → ${r.error}`; }
-    seen.push({ H2: v('H2'), I2: v('I2'), I4: v('I4') });
+    for (const [name, args] of step.actions) {
+      total++;
+      if (host.app.locate(name, args)) located++; else lost.push(name + ' ' + JSON.stringify(args));
+      const r = host.act(name, args);
+      if (!r.ok && !err) err = `step ${i + 1} ${name} → ${r.error}`;
+    }
+    seen.push({ snare: snare(), rubric: evaluate(task, host.app) });
   });
   ok(!err, 'example: every scripted action succeeds', err);
-  ok(seen[1].H2 === 1460, 'example: H2 shows 1460 as the learner says', String(seen[1].H2));
-  ok(seen[2].I2 === 0, 'example: unlocked fill-right gives 0 in I2 (the mistake)', String(seen[2].I2));
-  ok(seen[5].I4 === 8940, 'example: East Q2 is 8940 as the learner says', String(seen[5].I4));
+  ok(located === total, 'example: the demo pointer can find every control it uses', `${located}/${total} missing ${lost.join(', ')}`);
+  ok(JSON.stringify(seen[2].snare) === '[4,12]' && !seen[2].rubric[1], 'example: the learner\'s house backbeat fails the half-time check (the mistake)', JSON.stringify(seen[2]));
+  ok(JSON.stringify(seen[3].snare) === '[8]' && seen[3].rubric[1], 'example: after the diagnosis the snare is half-time', JSON.stringify(seen[3]));
+  ok(EXAMPLE.steps.some(s => s.move === 'Diagnosis') && EXAMPLE.steps.at(-1).move === 'Confirmation', 'example: follows the coaching arc through diagnosis to confirmation');
+  ok(host.app.state.mode === 'song' && host.app.state.clips.length === 4, 'example: ends arranged in SONG mode');
   ok(evaluate(task, host.app).every(Boolean), 'example: session ends with every rubric check passed');
+  host.app.dispose?.();
 }
 
 // ---------------------------------------------------- error handling rules
 {
-  const host = new HeadlessHost(TASKS.find(t => t.id === 'onshape-cam'));
-  const r = host.act('extrude', { depth: 10 });
-  ok(!r.ok && /sketch/i.test(r.error), 'CAD: extruding without a sketch gives a helpful error', r.error);
-  const s = new HeadlessHost(TASKS.find(t => t.id === 'excel-pivot'));
-  s.act('insert_pivot', { source: 'Sales!A1:F21' });
-  s.act('pivot_field', { field: 'Region' });
-  const blocked = s.act('enter', { cell: 'A4', text: 'x' });
-  ok(!blocked.ok, 'Excel: PivotTable cells are protected');
-  const d = new HeadlessHost(TASKS.find(t => t.id === 'figma-card'));
-  const before = JSON.stringify(d.app.state);
-  const bad = d.act('group', {});
-  ok(!bad.ok && JSON.stringify(d.app.state) === before, 'Figma: failed actions leave state untouched');
   const m = new HeadlessHost(TASKS.find(t => t.id === 'fl-beat'));
   const nope = m.act('toggle_step', { channel: 'Bass synth', step: 1 });
   ok(!nope.ok && /Channel rack/.test(nope.error), 'FL: unknown channel names the available channels', nope.error);
+  const dup = m.act('new_pattern', { name: 'pattern 1' });
+  ok(!dup.ok && m.app.state.patterns.length === 1, 'FL: duplicate pattern names are refused');
+  const p = new HeadlessHost(TASKS.find(t => t.id === 'ps-cutout'));
+  const before = JSON.stringify(p.app.state);
+  const noSel = p.act('content_aware_fill', {});
+  ok(!noSel.ok && /selection/i.test(noSel.error) && JSON.stringify(p.app.state) === before, 'Photoshop: Content-Aware Fill without a selection explains what to do and changes nothing', noSel.error);
+  const badLayer = p.act('set_layer', { layer: 'Nope', opacity: 10 });
+  ok(!badLayer.ok && /Product/.test(badLayer.error), 'Photoshop: unknown layer names list the real layers', badLayer.error);
+  p.act('select_subject', {});
+  p.act('add_mask', { layer: 'Product' });
+  const twice = p.act('add_mask', { layer: 'Product' });
+  ok(!twice.ok && /already has a mask/.test(twice.error), 'Photoshop: a second mask is refused');
+  const fill = p.act('fill', { color: '#000000' });
+  ok(!fill.ok && /pixel layer/.test(fill.error), 'Photoshop: painting needs a pixel layer', fill.error);
+  // Transforms carry masks along with the photo.
+  const l = p.app.q.layer('Product');
+  const same = () => p.app.q.regionPoly(l, 'subject').every(([x, y], i) => Math.hypot(x - l.mask.pts[i][0], y - l.mask.pts[i][1]) < 0.5);
+  p.act('transform', { layer: 'Product', x: l.x + 120, y: l.y - 400 });
+  ok(same() && l.mask.pts[0][1] !== p.app.q.native(l).regions.subject[0][1] * 1000, 'Photoshop: masks move with their layer');
+  p.act('transform', { layer: 'Product', scale: 50, rotate: 20, flip: true });
+  const poly = p.app.q.regionPoly(l, 'subject');
+  let agree = 0, n = 0;
+  for (let y = 0; y < 1000; y += 20) for (let x = 0; x < 1400; x += 20) { n++; if (p.app.q.inPoly(l.mask.pts, x, y) === p.app.q.inPoly(poly, x, y)) agree++; }
+  ok(agree / n > 0.995, 'Photoshop: masks follow scale, rotation and flip', `${agree}/${n}`);
 }
 
 {

@@ -35,4 +35,4 @@ jobs:
           } finally { await browser.close(); }
           JS
       - run: npm run benchmark -- --mock
-      - run: node -e "const s=require('./benchmark-results/pilot-v1-mock/summary.json'); if(s.matchedBlocks!==24 || s.conditions.some(c=>c.successes!==24)) process.exit(1)"
+      - run: node -e "const s=require('./benchmark-results/pilot-v3-mock/summary.json'); if(s.matchedBlocks!==120 || s.conditions.some(c=>c.successes!==120)) process.exit(1)"

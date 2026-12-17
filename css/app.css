@@ -40,8 +40,7 @@ select, input[type=number], input:not([type]), input[type=password], textarea {
 .task-head { display: flex; gap: 20px; align-items: flex-start; }
 .task-meta { flex: 1; min-width: 0; }
 .badge { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; padding: 3px 8px; border-radius: 20px; background: var(--green-2); color: var(--green); }
-.badge.Figma { background: #f1e8ff; color: #7a3fe0; }
-.badge.Onshape { background: #e3eefc; color: #1f5fbf; }
+.badge.Photoshop { background: #e1f0ff; color: #0a5fb4; }
 .badge.FL { background: #fff1dc; color: #a2620b; }
 .badge.kind { background: #fff; color: #56606c; border: 1px solid var(--line); padding: 2px 8px; margin-left: 4px; cursor: help; }
 .badge.kind.fix { color: #b3261e; border-color: #f1c7c2; }

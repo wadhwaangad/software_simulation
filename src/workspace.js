@@ -33,7 +33,7 @@ export class Workspace {
     this.resize();
     this.bind();
     const loop = () => {
-      if (this.dirty || this.edit || this.app?.animating?.() || this.toastMsg) this.render();
+      if (this.dirty || this.edit || this.app?.animating?.() || this.toastMsg || this.ghostBusy()) this.render();
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
@@ -60,6 +60,78 @@ export class Workspace {
   }
 
   invalidate() { this.dirty = true; }
+
+  // ------------------------------------------------------------ demo pointer
+  // An animated pointer that the scripted example drives, so viewers can see
+  // where each action happens. It is drawn over the app but left out of the
+  // screenshots the coach receives.
+  ghostTo(x, y, ms = 600) {
+    const g = (this.ghost ||= { x: W * 0.62, y: H * 0.7, ripples: [], down: false });
+    const now = performance.now();
+    const cur = this.ghostPos(now);
+    g.anim = { from: cur, to: { x, y }, t0: now, ms };
+    this.invalidate();
+    return new Promise(r => setTimeout(r, ms));
+  }
+  ghostPress(down) { if (!this.ghost) return; this.ghost.down = down; if (down) this.ghost.ripples.push(performance.now()); this.invalidate(); }
+  ghostClick() { this.ghostPress(true); setTimeout(() => this.ghostPress(false), 140); }
+  ghostHide() { this.ghost = null; this.invalidate(); }
+  ghostPos(now = performance.now()) {
+    const g = this.ghost;
+    if (!g) return null;
+    if (g.anim) {
+      const { from, to, t0, ms } = g.anim;
+      const t = Math.min(1, (now - t0) / ms);
+      const e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+      // A slight arc reads as a hand moving rather than a robot sliding.
+      const arc = Math.sin(t * Math.PI) * Math.min(40, Math.hypot(to.x - from.x, to.y - from.y) * 0.08);
+      g.x = from.x + (to.x - from.x) * e;
+      g.y = from.y + (to.y - from.y) * e - arc;
+      if (t >= 1) g.anim = null;
+    }
+    return { x: g.x, y: g.y };
+  }
+  ghostBusy() {
+    const g = this.ghost;
+    if (!g) return false;
+    const now = performance.now();
+    g.ripples = g.ripples.filter(t => now - t < 650);
+    return !!g.anim || g.ripples.length > 0 || g.down;
+  }
+  drawGhost(c) {
+    const g = this.ghost;
+    if (!g) return;
+    const now = performance.now();
+    const { x, y } = this.ghostPos(now);
+    for (const t0 of g.ripples) {
+      const t = (now - t0) / 650;
+      if (t >= 1) continue;
+      c.beginPath();
+      c.arc(x, y, 6 + t * 26, 0, Math.PI * 2);
+      c.strokeStyle = `rgba(255, 140, 60, ${0.85 * (1 - t)})`;
+      c.lineWidth = 3 * (1 - t) + 1;
+      c.stroke();
+    }
+    c.save();
+    c.translate(x, y);
+    const k = g.down ? 0.88 : 1;
+    c.scale(k, k);
+    c.shadowColor = 'rgba(0,0,0,.45)';
+    c.shadowBlur = 8;
+    c.shadowOffsetY = 2;
+    c.beginPath();
+    c.moveTo(0, 0); c.lineTo(0, 22); c.lineTo(5.5, 17); c.lineTo(9.5, 26); c.lineTo(13, 24.5); c.lineTo(9, 16); c.lineTo(16, 16);
+    c.closePath();
+    c.fillStyle = '#ffffff';
+    c.fill();
+    c.shadowColor = 'transparent';
+    c.lineWidth = 1.6;
+    c.lineJoin = 'round';
+    c.strokeStyle = '#111';
+    c.stroke();
+    if (g.down) { c.beginPath(); c.arc(0, 0, 5, 0, Math.PI * 2); c.fillStyle = 'rgba(255,140,60,.9)'; c.fill(); }
+    c.restore();
+  }
   caretOn() { return Math.floor((performance.now() - this.blinkStart) / 530) % 2 === 0; }
 
   // ---- actions -----------------------------------------------------------
@@ -226,7 +298,7 @@ export class Workspace {
   }
 
   // ---- render --------------------------------------------------------------
-  render() {
+  render({ capture = false } = {}) {
     this.dirty = false;
     const c = this.ctx;
     const p = this.painter;
@@ -245,17 +317,19 @@ export class Workspace {
         p.text(msg, W / 2, y + 17, { size: 13, color: '#fff', align: 'center', max: w - 24 });
       }
     }
+    if (!capture && this.ghost) this.drawGhost(c);
   }
 
   // Downscaled JPEG of the whole application window, as the coach sees it.
   screenshot(width = W, quality = 0.82) {
-    this.render();
+    this.render({ capture: true });
     const out = document.createElement('canvas');
     out.width = width;
     out.height = Math.round(width * H / W);
     const oc = out.getContext('2d');
     oc.imageSmoothingQuality = 'high';
     oc.drawImage(this.canvas, 0, 0, out.width, out.height);
+    if (this.ghost) this.invalidate();
     return out.toDataURL('image/jpeg', quality);
   }
 

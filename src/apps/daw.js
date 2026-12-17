@@ -9,9 +9,13 @@ const BROWSER_W = 190;
 const VIEWS = ['Channel rack', 'Piano roll', 'Playlist', 'Mixer'];
 const INSTRUMENTS = {
   Kick: { kind: 'drum', color: '#e0a03c' }, Snare: { kind: 'drum', color: '#d96a5b' }, Clap: { kind: 'drum', color: '#c95fa0' },
-  Hat: { kind: 'drum', color: '#5fb3c9' }, 'Open hat': { kind: 'drum', color: '#4f9fb5' }, Perc: { kind: 'drum', color: '#8f7ad1' },
-  'Bass synth': { kind: 'synth', color: '#6fbf5f' }, 'Lead synth': { kind: 'synth', color: '#5f9de0' }, Piano: { kind: 'synth', color: '#c9c06a' }, Pad: { kind: 'synth', color: '#9a80d6' },
+  Rim: { kind: 'drum', color: '#b9a36a' }, Hat: { kind: 'drum', color: '#5fb3c9' }, 'Open hat': { kind: 'drum', color: '#4f9fb5' },
+  Crash: { kind: 'drum', color: '#e3d27a' }, Perc: { kind: 'drum', color: '#8f7ad1' },
+  '808': { kind: 'synth', color: '#e06a6a' }, 'Bass synth': { kind: 'synth', color: '#6fbf5f' }, 'Lead synth': { kind: 'synth', color: '#5f9de0' },
+  Pluck: { kind: 'synth', color: '#6ad0c0' }, Piano: { kind: 'synth', color: '#c9c06a' }, Pad: { kind: 'synth', color: '#9a80d6' },
 };
+const DRUMS = Object.keys(INSTRUMENTS).filter(k => INSTRUMENTS[k].kind === 'drum');
+const SYNTHS = Object.keys(INSTRUMENTS).filter(k => INSTRUMENTS[k].kind === 'synth');
 const EFFECTS = ['Fruity Reeverb 2', 'Fruity Delay 3', 'Fruity Parametric EQ 2', 'Fruity Compressor', 'Fruity Limiter'];
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const noteName = p => NOTE_NAMES[p % 12] + (Math.floor(p / 12) - 1);
@@ -31,7 +35,8 @@ export function create(task, host) {
   const state = {
     view: setup.view || 'Channel rack',
     tempo: setup.tempo || 120,
-    channels: (setup.channels || ['Kick', 'Clap', 'Hat', 'Snare']).map((c, i) => ({ id: i + 1, insert: 0, vol: 0.78, muted: false, ...(typeof c === 'string' ? { name: c, inst: c } : { ...c, inst: c.inst || c.name }) })),
+    swing: setup.swing || 0,
+    channels: (setup.channels || ['Kick', 'Clap', 'Hat', 'Snare']).map((c, i) => ({ id: i + 1, insert: 0, vol: 0.78, pan: 0, muted: false, ...(typeof c === 'string' ? { name: c, inst: c } : { ...c, inst: c.inst || c.name }) })),
     patterns: [],
     current: 1,
     selChannel: 1,
@@ -47,6 +52,8 @@ export function create(task, host) {
   const idOf = name => state.channels.find(c => c.name === name)?.id;
   const byId = obj => Object.fromEntries(Object.entries(obj || {}).map(([k, v]) => [idOf(k) ?? k, JSON.parse(JSON.stringify(v))]));
   state.patterns = (setup.patterns || [{ name: 'Pattern 1' }]).map((p, i) => ({ id: i + 1, name: p.name || 'Pattern ' + (i + 1), steps: byId(p.steps), notes: byId(p.notes) }));
+  if (setup.selChannel) state.selChannel = idOf(setup.selChannel) ?? 1;
+  if (setup.current) state.current = setup.current;
   // Deep-copied so a session never mutates the task's starting file.
   for (const { index, ...ins } of setup.inserts || []) Object.assign(state.inserts[index], JSON.parse(JSON.stringify(ins)));
   const ui = { playing: false, startTime: 0, drag: null, hoverNote: null };
@@ -73,6 +80,16 @@ export function create(task, host) {
     for (const list of Object.values(p.notes)) for (const n of list) end = Math.max(end, n.start + n.len);
     return Math.max(1, Math.ceil(end / 16));
   };
+  // Keep the piano roll centred on the notes of the channel it shows.
+  const focusRoll = (c, pitch) => {
+    const notes = pat().notes[c.id] || [];
+    const top = state.rollScroll + 20, bottom = state.rollScroll - 20;
+    if (pitch !== undefined) { if (pitch > top - 1 || pitch < bottom + 1) state.rollScroll = clamp(pitch, 30, 90); return; }
+    // An empty channel opens at the register its instrument usually plays in.
+    if (!notes.length) { const home = { '808': 36, 'Bass synth': 40, Pad: 60, Piano: 60, Pluck: 66, 'Lead synth': 72 }[c.inst]; if (home !== undefined) state.rollScroll = home; return; }
+    const lo = Math.min(...notes.map(n => n.pitch)), hi = Math.max(...notes.map(n => n.pitch));
+    state.rollScroll = clamp(Math.round((lo + hi) / 2), 30, 90);
+  };
   const insertByRef = ref => {
     if (ref === 'Master' || ref === 'master' || Number(ref) === 0) return 0;
     const i = Number(String(ref).replace(/insert\s*/i, ''));
@@ -90,10 +107,11 @@ export function create(task, host) {
         const v = VIEWS.find(x => x.toLowerCase() === String(view).toLowerCase());
         if (!v) throw new Error(`Unknown view "${view}".`);
         state.view = v;
+        if (v === 'Piano roll') focusRoll(chan(state.selChannel));
       },
     },
     add_channel: {
-      args: '{ "instrument": "Bass synth" }  (from the Browser: Kick, Snare, Clap, Hat, Open hat, Perc, Bass synth, Lead synth, Piano, Pad)',
+      args: `{ "instrument": "Bass synth" }  (from the Browser: ${Object.keys(INSTRUMENTS).join(', ')})`,
       help: 'Click an instrument or sample in the Browser on the left to add it to the Channel rack.',
       run({ instrument }) {
         const inst = Object.keys(INSTRUMENTS).find(k => k.toLowerCase() === String(instrument).toLowerCase());
@@ -101,7 +119,7 @@ export function create(task, host) {
         let name = inst, k = 2;
         while (state.channels.some(c => c.name === name)) name = inst + ' ' + k++;
         const id = Math.max(0, ...state.channels.map(c => c.id)) + 1;
-        state.channels.push({ id, name, inst, insert: 0, vol: 0.78, muted: false });
+        state.channels.push({ id, name, inst, insert: 0, vol: 0.78, pan: 0, muted: false });
         state.selChannel = id;
         return name;
       },
@@ -116,8 +134,45 @@ export function create(task, host) {
       help: 'Click "+" next to the pattern selector to create an empty pattern.',
       run({ name }) {
         const id = Math.max(...state.patterns.map(p => p.id)) + 1;
+        if (name && state.patterns.some(p => p.name.toLowerCase() === String(name).toLowerCase())) throw new Error(`A pattern called "${name}" already exists.`);
         state.patterns.push({ id, name: name || 'Pattern ' + id, steps: {}, notes: {} });
         state.current = id;
+      },
+    },
+    rename_pattern: {
+      args: '{ "pattern": "Pattern 2", "name": "Chorus" }',
+      help: 'Right-click the pattern selector (or a pattern in the Playlist list) and choose Rename.',
+      run({ pattern, name }) {
+        const p = patByRef(pattern);
+        const n = String(name ?? '').trim();
+        if (!n) throw new Error('Give the pattern a name.');
+        if (state.patterns.some(q => q !== p && q.name.toLowerCase() === n.toLowerCase())) throw new Error(`A pattern called "${n}" already exists.`);
+        p.name = n;
+      },
+    },
+    clone_pattern: {
+      args: '{ "pattern": "Verse", "name": "Verse 2" }  (name optional)',
+      help: 'Right-click the pattern selector and choose Clone: makes an independent copy you can change.',
+      run({ pattern, name }) {
+        const p = patByRef(pattern);
+        const id = Math.max(...state.patterns.map(q => q.id)) + 1;
+        let n = name ? String(name).trim() : p.name + ' 2', k = 3;
+        if (!name) while (state.patterns.some(q => q.name === n)) n = p.name + ' ' + k++;
+        if (state.patterns.some(q => q.name.toLowerCase() === n.toLowerCase())) throw new Error(`A pattern called "${n}" already exists.`);
+        state.patterns.push({ id, name: n, steps: JSON.parse(JSON.stringify(p.steps)), notes: JSON.parse(JSON.stringify(p.notes)) });
+        state.current = id;
+        return n;
+      },
+    },
+    delete_pattern: {
+      args: '{ "pattern": "Pattern 3" }',
+      help: 'Right-click the pattern selector and choose Delete. Its clips are removed from the Playlist too.',
+      run({ pattern }) {
+        const p = patByRef(pattern);
+        if (state.patterns.length === 1) throw new Error('A project needs at least one pattern.');
+        state.patterns.splice(state.patterns.indexOf(p), 1);
+        state.clips = state.clips.filter(c => c.pattern !== p.id);
+        if (state.current === p.id) state.current = state.patterns[0].id;
       },
     },
     toggle_step: {
@@ -150,6 +205,7 @@ export function create(task, host) {
         list.push(n);
         list.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
         state.noteLen = n.len;
+        if (c.id === state.selChannel) focusRoll(c, n.pitch);
       },
     },
     edit_note: {
@@ -164,7 +220,11 @@ export function create(task, host) {
         if (velocity !== undefined) n.vel = clamp(Number(velocity), 1, 127);
         if (new_pitch !== undefined) n.pitch = parseNote(new_pitch);
         if (new_start !== undefined) n.start = clamp(Number(new_start) - 1, 0, 63);
+        if (!(n.pitch >= 24 && n.pitch <= 96)) throw new Error('Pitch must be between C1 and C7.');
+        if (list.some(o => o !== n && o.pitch === n.pitch && o.start === n.start)) throw new Error('There is already a note there.');
+        list.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
         state.noteLen = n.len;
+        if (c.id === state.selChannel) focusRoll(c, n.pitch);
       },
     },
     delete_note: {
@@ -181,7 +241,39 @@ export function create(task, host) {
     select_channel: {
       args: '{ "channel": "Lead synth" }',
       help: 'Click a channel name in the Channel rack (the piano roll shows the selected channel).',
-      run({ channel }) { state.selChannel = chan(channel).id; },
+      run({ channel }) { const c = chan(channel); state.selChannel = c.id; if (state.view === 'Piano roll') focusRoll(c); },
+    },
+    rename_channel: {
+      args: '{ "channel": "Lead synth", "name": "Hook" }',
+      help: 'Channel rack: right-click a channel name and choose Rename.',
+      run({ channel, name }) {
+        const c = chan(channel);
+        const n = String(name ?? '').trim();
+        if (!n) throw new Error('Give the channel a name.');
+        if (state.channels.some(o => o !== c && o.name.toLowerCase() === n.toLowerCase())) throw new Error(`A channel called "${n}" already exists.`);
+        c.name = n;
+      },
+    },
+    delete_channel: {
+      args: '{ "channel": "Perc" }',
+      help: 'Channel rack: right-click a channel name and choose Delete. Its steps and notes go with it.',
+      run({ channel }) {
+        const c = chan(channel);
+        if (state.channels.length === 1) throw new Error('The Channel rack needs at least one channel.');
+        state.channels.splice(state.channels.indexOf(c), 1);
+        for (const p of state.patterns) { delete p.steps[c.id]; delete p.notes[c.id]; }
+        if (state.selChannel === c.id) state.selChannel = state.channels[0].id;
+      },
+    },
+    mute_channel: {
+      args: '{ "channel": "Hat", "muted": true }',
+      help: 'Channel rack: click the green light at the left of a channel to mute or unmute it.',
+      run({ channel, muted }) { const c = chan(channel); c.muted = muted === undefined ? !c.muted : !!muted; },
+    },
+    set_channel_pan: {
+      args: '{ "channel": "Hat", "pan": -40 }  (-100 = hard left, 0 = centre, 100 = hard right)',
+      help: 'Channel rack: drag the small PAN knob (left of the volume knob) up or down.',
+      run({ channel, pan }) { const v = Number(pan); if (!Number.isFinite(v)) throw new Error('pan must be a number from -100 to 100.'); chan(channel).pan = clamp(Math.round(v), -100, 100); },
     },
     place_clip: {
       args: '{ "pattern": "Pattern 1", "track": 1, "bar": 1 }  (tracks 1–8, bars 1–32)',
@@ -277,6 +369,11 @@ export function create(task, host) {
       help: 'Drag or type the tempo in the toolbar.',
       run({ bpm }) { const b = Number(bpm); if (!(b >= 40 && b <= 240)) throw new Error('Tempo must be 40–240 BPM.'); state.tempo = b; },
     },
+    set_swing: {
+      args: '{ "percent": 40 }  (0–100; delays every second 16th step for a shuffled groove)',
+      help: 'Drag the SWING knob in the toolbar, next to the pattern selector.',
+      run({ percent }) { const v = Number(percent); if (!(v >= 0 && v <= 100)) throw new Error('Swing is 0–100%.'); state.swing = Math.round(v); },
+    },
     set_mode: {
       args: '{ "mode": "pattern" | "song" }',
       help: 'PAT / SONG switch next to the play button.',
@@ -346,7 +443,8 @@ export function create(task, host) {
     const dest = a.inserts[c.insert]?.input || a.inserts[0].input;
     const g = ac.createGain();
     const amp = c.vol * (vel / 127);
-    g.connect(dest);
+    if (ac.createStereoPanner && c.pan) { const pn = ac.createStereoPanner(); pn.pan.value = c.pan / 100; g.connect(pn); pn.connect(dest); }
+    else g.connect(dest);
     const kind = c.inst;
     const noise = (dur, type, freq, q = 1) => {
       const s = ac.createBufferSource(); s.buffer = a.noise;
@@ -361,19 +459,33 @@ export function create(task, host) {
       g.gain.setValueAtTime(amp * 0.7, when); g.gain.exponentialRampToValueAtTime(0.001, when + (kind === 'Clap' ? 0.22 : 0.18));
       noise(0.25, 'bandpass', kind === 'Clap' ? 1400 : 2200, 0.8);
       if (kind === 'Snare') { const o = ac.createOscillator(); o.frequency.value = 190; o.connect(g); o.start(when); o.stop(when + 0.08); }
-    } else if (kind === 'Hat' || kind === 'Open hat' || kind === 'Perc') {
-      const dur = kind === 'Open hat' ? 0.3 : 0.06;
-      g.gain.setValueAtTime(amp * 0.35, when); g.gain.exponentialRampToValueAtTime(0.001, when + dur);
-      noise(dur + 0.02, kind === 'Perc' ? 'bandpass' : 'highpass', kind === 'Perc' ? 900 : 7000, kind === 'Perc' ? 6 : 1);
+    } else if (kind === 'Hat' || kind === 'Open hat' || kind === 'Perc' || kind === 'Crash') {
+      const dur = kind === 'Crash' ? 1.4 : kind === 'Open hat' ? 0.3 : 0.06;
+      g.gain.setValueAtTime(amp * (kind === 'Crash' ? 0.3 : 0.35), when); g.gain.exponentialRampToValueAtTime(0.001, when + dur);
+      noise(dur + 0.02, kind === 'Perc' ? 'bandpass' : 'highpass', kind === 'Perc' ? 900 : kind === 'Crash' ? 4500 : 7000, kind === 'Perc' ? 6 : 1);
+    } else if (kind === 'Rim') {
+      g.gain.setValueAtTime(amp * 0.5, when); g.gain.exponentialRampToValueAtTime(0.001, when + 0.05);
+      noise(0.06, 'bandpass', 2600, 5);
+      const o = ac.createOscillator(); o.frequency.value = 1700; o.connect(g); o.start(when); o.stop(when + 0.03);
+    } else if (kind === '808') {
+      const f = 440 * 2 ** ((pitch - 69) / 12);
+      const o = ac.createOscillator(); o.type = 'sine';
+      o.frequency.setValueAtTime(f * 2, when); o.frequency.exponentialRampToValueAtTime(f, when + 0.04);
+      const drive = ac.createWaveShaper(); const curve = new Float32Array(256);
+      for (let i = 0; i < 256; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(2.2 * x); }
+      drive.curve = curve;
+      g.gain.setValueAtTime(amp * 0.75, when); g.gain.setTargetAtTime(0, when + Math.max(0.05, len), 0.12);
+      o.connect(drive); drive.connect(g); o.start(when); o.stop(when + len + 0.8);
     } else {
       const f = 440 * 2 ** ((pitch - 69) / 12);
       const o = ac.createOscillator();
-      o.type = kind === 'Bass synth' ? 'sawtooth' : kind === 'Lead synth' ? 'square' : kind === 'Pad' ? 'sawtooth' : 'triangle';
+      o.type = kind === 'Bass synth' ? 'sawtooth' : kind === 'Lead synth' ? 'square' : kind === 'Pad' || kind === 'Pluck' ? 'sawtooth' : 'triangle';
       o.frequency.value = f;
       const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = kind === 'Bass synth' ? 700 : kind === 'Pad' ? 1800 : 3200;
       const attack = kind === 'Pad' ? 0.15 : 0.005;
       g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(amp * (kind === 'Bass synth' ? 0.5 : 0.28), when + attack);
-      g.gain.setTargetAtTime(0, when + Math.max(len - 0.02, attack), kind === 'Piano' ? 0.3 : 0.05);
+      if (kind === 'Pluck') { lp.frequency.setValueAtTime(4200, when); lp.frequency.exponentialRampToValueAtTime(500, when + 0.25); g.gain.setTargetAtTime(0, when + 0.02, 0.12); }
+      else g.gain.setTargetAtTime(0, when + Math.max(len - 0.02, attack), kind === 'Piano' ? 0.3 : 0.05);
       o.connect(lp); lp.connect(g); o.start(when); o.stop(when + len + 0.6);
     }
   }
@@ -410,7 +522,9 @@ export function create(task, host) {
       const horizon = a.ac.currentTime + 0.12;
       while (ui.startTime + next * stepDur < horizon) {
         const idx = state.mode === 'song' ? next % songLen : next;
-        scheduleStep(idx, ui.startTime + next * stepDur);
+        // Swing pushes every second 16th later, up to two thirds of a step.
+        const late = next % 2 === 1 ? state.swing / 100 * stepDur * 0.66 : 0;
+        scheduleStep(idx, ui.startTime + next * stepDur + late);
         next++;
       }
       const data = new Uint8Array(128);
@@ -440,7 +554,7 @@ export function create(task, host) {
     drawTransport(p);
     drawBrowser(p);
     const x0 = BROWSER_W, y0 = TOP;
-    if (state.view === 'Channel rack') drawRack(p, x0, y0);
+    if (state.view === 'Channel rack') drawRack(p);
     else if (state.view === 'Piano roll') drawRoll(p, x0, y0);
     else if (state.view === 'Playlist') drawPlaylist(p, x0, y0);
     else drawMixer(p, x0, y0);
@@ -470,15 +584,43 @@ export function create(task, host) {
     const stepDisp = ph < 0 ? '1:01' : `${Math.floor(ph / 16) + 1}:${String(Math.floor(ph % 16 / 4) + 1).padStart(2, '0')}`;
     p.rrect(360, y + 7, 70, 30, 3, '#1d2225');
     p.text(stepDisp, 395, y + 22, { size: 15, color: '#9be37a', align: 'center', family: 'Consolas, monospace' });
-    // pattern selector
+    // pattern selector (right-click for Rename / Clone / Delete)
     const cur = pat();
-    p.button(446, y + 7, 150, 30, cur.name + '  ⌄', (pt) => host.openMenu(pt.x, y + 40, state.patterns.map(q => ({ label: q.name, value: q.id, checked: q.id === cur.id })), v => host.act('select_pattern', { pattern: v })), { theme: TB, size: 12 });
+    if (host.edit?.id === 'rename-pattern') {
+      p.field('rename-pattern', 446, y + 7, 150, 30, cur.name, null, { theme: { fieldBg: '#1d2225', fieldBorder: '#f0b85a', text: '#eef3f5', focus: '#f0b85a' }, size: 12 });
+    } else {
+      p.button(446, y + 7, 150, 30, cur.name + '  ⌄', null, { theme: TB, size: 12 });
+      p.hit(446, y + 7, 150, 30, { cursor: 'pointer', down: (pt) => host.openMenu(pt.x, y + 40, state.patterns.map(q => ({ label: q.name, value: q.id, checked: q.id === cur.id })), v => host.act('select_pattern', { pattern: v })), right: (pt) => patternMenu(pt.x, y + 40) });
+    }
     p.button(598, y + 7, 30, 30, '+', () => host.act('new_pattern', {}), { theme: TB, size: 15 });
+    // swing knob
+    const sw = ui.drag?.kind === 'swing' ? ui.drag.v : state.swing;
+    drawKnob(p, 652, y + 22, sw / 100, '#f0b85a');
+    p.text('SWING', 668, y + 15, { size: 9, color: '#8d989e', weight: 700 });
+    p.text(sw + '%', 668, y + 29, { size: 11, color: '#f0b85a', family: 'Consolas, monospace' });
+    p.hit(638, y + 6, 70, 32, {
+      cursor: 'ns-resize',
+      down: (pt) => { ui.drag = { kind: 'swing', y0: pt.y, v0: state.swing, v: state.swing }; },
+      move: (pt) => { if (ui.drag?.kind === 'swing') ui.drag.v = clamp(Math.round(ui.drag.v0 - (pt.y - ui.drag.y0) / 1.5), 0, 100); },
+      up: () => { const d = ui.drag; ui.drag = null; if (d && d.v !== state.swing) host.act('set_swing', { percent: d.v }); },
+    });
     // view buttons
     VIEWS.forEach((v, i) => {
       const x = W - 4 * 112 - 10 + i * 112;
       p.button(x, y + 7, 106, 30, ['☷', '♫', '▤', '⫼'][i] + '  ' + v, () => host.act('open_view', { view: v }), { theme: TB, active: state.view === v, size: 11 });
     });
+  }
+
+  function patternMenu(x, y) {
+    const cur = pat();
+    host.openMenu(x, y, [
+      { label: `Rename "${cur.name}"…`, value: 'rename' }, { label: 'Clone', value: 'clone' }, '-',
+      { label: 'Delete', value: 'delete', disabled: state.patterns.length === 1 },
+    ], v => {
+      if (v === 'rename') host.beginEdit({ id: 'rename-pattern', text: cur.name, selectAll: true, onCommit: t => { if (t.trim() && t.trim() !== cur.name) host.act('rename_pattern', { pattern: cur.name, name: t.trim() }); } });
+      else if (v === 'clone') host.act('clone_pattern', { pattern: cur.name });
+      else if (v === 'delete') host.act('delete_pattern', { pattern: cur.name });
+    }, 200);
   }
 
   function drawBrowser(p) {
@@ -501,8 +643,8 @@ export function create(task, host) {
       }
       y += 8;
     };
-    section('Packs ▸ Drums', ['Kick', 'Snare', 'Clap', 'Hat', 'Open hat', 'Perc']);
-    section('Plugins ▸ Generators', ['Bass synth', 'Lead synth', 'Piano', 'Pad']);
+    section('Packs ▸ Drums', DRUMS);
+    section('Plugins ▸ Generators', SYNTHS);
     p.text('Click an item to add it to the rack', 12, H - 16, { size: 10, color: '#6f7f86' });
   }
 
@@ -513,77 +655,118 @@ export function create(task, host) {
     p.text('—  ✕', x + w - 12, y + 13, { size: 11, color: '#8d989e', align: 'right' });
   }
 
-  function drawRack(p, x0, y0) {
+  // Channel rack geometry, shared by drawing and locate().
+  function rackGeom() {
+    const x0 = BROWSER_W, y0 = TOP;
+    const rowH = state.channels.length > 13 ? 34 : 40;
+    return { x0, y0, rowH, stepX: x0 + 316, stepW: 34, rowY: i => y0 + 40 + i * rowH };
+  }
+
+  function drawRack(p) {
     const cur = pat();
+    const { x0, y0, rowH, stepX, stepW, rowY } = rackGeom();
     const w = W - x0, h = H - y0;
-    windowFrame(p, x0, y0, w, h, 'Channel rack  —  ' + cur.name);
-    const stepX = x0 + 300, stepW = 34;
-    let y = y0 + 40;
-    for (const c of state.channels) {
+    windowFrame(p, x0, y0, w, h, 'Channel rack  —  ' + cur.name + (state.swing ? `   ·   swing ${state.swing}%` : ''));
+    const bh = rowH - 4;
+    p.text('PAN', x0 + 44, y0 + 33, { size: 8, color: '#6f7f86', align: 'center', weight: 700 });
+    p.text('VOL', x0 + 70, y0 + 33, { size: 8, color: '#6f7f86', align: 'center', weight: 700 });
+    p.text('FX', x0 + 101, y0 + 33, { size: 8, color: '#6f7f86', align: 'center', weight: 700 });
+    for (let s = 0; s < 16; s += 4) p.text(String(s + 1), stepX + s * stepW + 4, y0 + 33, { size: 8, color: '#6f7f86', weight: 700 });
+    let y = rowY(0);
+    state.channels.forEach((c) => {
       const sel = c.id === state.selChannel;
-      p.rect(x0 + 6, y - 2, w - 12, 36, sel ? '#323b40' : '#2a3135');
+      const mid = y + bh / 2 - 2;
+      p.rect(x0 + 6, y - 2, w - 12, bh, sel ? '#323b40' : '#2a3135');
       // mute LED
-      p.circle(x0 + 20, y + 16, 5, c.muted ? '#3a4448' : '#8be06a');
-      p.hit(x0 + 12, y + 6, 18, 20, { cursor: 'pointer', down: () => { c.muted = !c.muted; host.invalidate(); } });
-      // volume knob
-      drawKnob(p, x0 + 46, y + 16, c.vol);
-      p.hit(x0 + 34, y + 4, 24, 24, {
+      p.circle(x0 + 20, mid, 5, c.muted ? '#3a4448' : '#8be06a', c.muted ? '#56636a' : null);
+      p.hit(x0 + 12, mid - 10, 18, 20, { cursor: 'pointer', down: () => host.act('mute_channel', { channel: c.name, muted: !c.muted }) });
+      // pan knob (bipolar)
+      const pan = ui.drag?.kind === 'pan' && ui.drag.c === c ? ui.drag.v : c.pan;
+      drawKnob(p, x0 + 44, mid, (pan + 100) / 200, pan ? '#f0b85a' : '#e3e9ec');
+      p.hit(x0 + 32, mid - 12, 24, 24, {
         cursor: 'ns-resize',
-        down: (pt) => { ui.drag = { kind: 'knob', y0: pt.y, v0: c.vol, c }; },
-        move: (pt) => { if (ui.drag?.kind === 'knob') { c.vol = clamp(ui.drag.v0 - (pt.y - ui.drag.y0) / 120, 0, 1); host.invalidate(); } },
-        up: () => { const v = c.vol; c.vol = ui.drag.v0; ui.drag = null; host.act('set_channel_volume', { channel: c.name, percent: Math.round(v * 100) }); },
+        down: (pt) => { ui.drag = { kind: 'pan', y0: pt.y, v0: c.pan, v: c.pan, c }; },
+        move: (pt) => { if (ui.drag?.kind === 'pan') ui.drag.v = clamp(Math.round(ui.drag.v0 - (pt.y - ui.drag.y0) * 1.6), -100, 100); },
+        up: () => { const d = ui.drag; ui.drag = null; if (d && d.v !== c.pan) host.act('set_channel_pan', { channel: c.name, pan: d.v }); },
+      });
+      if (ui.drag?.kind === 'pan' && ui.drag.c === c) p.text(pan === 0 ? 'C' : pan < 0 ? `${-pan}L` : `${pan}R`, x0 + 44, y - 4, { size: 9, color: '#f5c451', align: 'center' });
+      // volume knob
+      const vol = ui.drag?.kind === 'knob' && ui.drag.c === c ? ui.drag.v : c.vol;
+      drawKnob(p, x0 + 70, mid, vol);
+      p.hit(x0 + 58, mid - 12, 24, 24, {
+        cursor: 'ns-resize',
+        down: (pt) => { ui.drag = { kind: 'knob', y0: pt.y, v0: c.vol, v: c.vol, c }; },
+        move: (pt) => { if (ui.drag?.kind === 'knob') ui.drag.v = clamp(ui.drag.v0 - (pt.y - ui.drag.y0) / 120, 0, 1); },
+        up: () => { const d = ui.drag; ui.drag = null; if (d && Math.round(d.v * 100) !== Math.round(c.vol * 100)) host.act('set_channel_volume', { channel: c.name, percent: Math.round(d.v * 100) }); },
       });
       // insert routing box
-      p.rrect(x0 + 66, y + 6, 30, 20, 2, '#1d2225', '#4a555b');
-      p.text(c.insert ? String(c.insert) : '--', x0 + 81, y + 16, { size: 11, color: c.insert ? '#f0b85a' : '#7c898f', align: 'center', family: 'Consolas, monospace' });
-      p.hit(x0 + 66, y + 6, 30, 20, { cursor: 'pointer', down: (pt) => host.openMenu(pt.x, pt.y, [{ label: '-- (Master)', value: 0, checked: !c.insert }, ...Array.from({ length: 8 }, (_, i) => ({ label: 'Insert ' + (i + 1), value: i + 1, checked: c.insert === i + 1 }))], v => host.act('route_channel', { channel: c.name, insert: v }), 150) });
-      // name button
+      p.rrect(x0 + 86, mid - 10, 30, 20, 2, '#1d2225', '#4a555b');
+      p.text(c.insert ? String(c.insert) : '--', x0 + 101, mid, { size: 11, color: c.insert ? '#f0b85a' : '#7c898f', align: 'center', family: 'Consolas, monospace' });
+      p.hit(x0 + 86, mid - 10, 30, 20, { cursor: 'pointer', down: (pt) => host.openMenu(pt.x, pt.y, [{ label: '-- (Master)', value: 0, checked: !c.insert }, ...Array.from({ length: 8 }, (_, i) => ({ label: 'Insert ' + (i + 1), value: i + 1, checked: c.insert === i + 1 }))], v => host.act('route_channel', { channel: c.name, insert: v }), 150) });
+      // name button (right-click: rename / delete)
       const color = INSTRUMENTS[c.inst]?.color || '#888';
-      p.rrect(x0 + 104, y + 3, 150, 26, 3, sel ? '#56666e' : '#465359');
-      p.rect(x0 + 104, y + 3, 4, 26, color);
-      p.text(c.name, x0 + 116, y + 16, { size: 12, color: '#eef3f5', max: 132 });
-      p.hit(x0 + 104, y + 3, 150, 26, { cursor: 'pointer', down: () => { host.act('select_channel', { channel: c.name }); preview(c, 60); }, dbl: () => { host.act('select_channel', { channel: c.name }); host.act('open_view', { view: 'Piano roll' }); } });
+      const editId = 'rename-ch-' + c.id;
+      if (host.edit?.id === editId) {
+        p.field(editId, x0 + 122, mid - 13, 150, 26, c.name, null, { theme: { fieldBg: '#1d2225', fieldBorder: '#f0b85a', text: '#eef3f5', focus: '#f0b85a' }, size: 12 });
+      } else {
+        p.rrect(x0 + 122, mid - 13, 150, 26, 3, sel ? '#56666e' : '#465359');
+        p.rect(x0 + 122, mid - 13, 4, 26, color);
+        p.text(c.name, x0 + 134, mid, { size: 12, color: c.muted ? '#8d989e' : '#eef3f5', max: 132 });
+        p.hit(x0 + 122, mid - 13, 150, 26, {
+          cursor: 'pointer',
+          down: () => { host.act('select_channel', { channel: c.name }); preview(c, 60); },
+          dbl: () => { host.act('select_channel', { channel: c.name }); host.act('open_view', { view: 'Piano roll' }); },
+          right: (pt) => host.openMenu(pt.x, pt.y, [
+            { label: 'Rename…', value: 'rename' }, { label: c.muted ? 'Unmute' : 'Mute', value: 'mute' }, '-', { label: 'Delete channel', value: 'delete', disabled: state.channels.length === 1 },
+          ], v => {
+            if (v === 'rename') host.beginEdit({ id: editId, text: c.name, selectAll: true, onCommit: t => { if (t.trim() && t.trim() !== c.name) host.act('rename_channel', { channel: c.name, name: t.trim() }); } });
+            else if (v === 'mute') host.act('mute_channel', { channel: c.name, muted: !c.muted });
+            else host.act('delete_channel', { channel: c.name });
+          }, 170),
+        });
+      }
       // piano roll button
-      p.button(x0 + 260, y + 4, 28, 24, '♫', () => { host.act('select_channel', { channel: c.name }); host.act('open_view', { view: 'Piano roll' }); }, { theme: TB, size: 12 });
+      p.button(x0 + 278, mid - 12, 28, 24, '♫', () => { host.act('select_channel', { channel: c.name }); host.act('open_view', { view: 'Piano roll' }); }, { theme: TB, size: 12 });
       if (isSynth(c) || (cur.notes[c.id]?.length)) {
         // mini piano-roll preview
         const notes = cur.notes[c.id] || [];
         const bars = patternBars(cur);
         const gw = 16 * stepW;
-        p.rrect(stepX, y + 2, gw, 28, 3, '#1f3a2a', '#2f5a3f');
-        if (!notes.length) p.text('Empty — open the piano roll (♫) to add notes', stepX + 10, y + 16, { size: 11, color: '#7fa58a' });
+        p.rrect(stepX, mid - 14, gw, 28, 3, '#1f3a2a', '#2f5a3f');
+        for (let b = 1; b < bars; b++) p.line(stepX + b / bars * gw, mid - 12, stepX + b / bars * gw, mid + 12, '#2f5a3f');
+        if (!notes.length) p.text('Empty — open the piano roll (♫) to add notes', stepX + 10, mid, { size: 11, color: '#7fa58a' });
         if (notes.length) {
           const lo = Math.min(...notes.map(n => n.pitch)), hi = Math.max(...notes.map(n => n.pitch));
           for (const n of notes) {
             const nx = stepX + (n.start / (16 * bars)) * gw, nw = Math.max(2, n.len / (16 * bars) * gw - 1);
-            const ny = y + 24 - (hi === lo ? 10 : (n.pitch - lo) / (hi - lo) * 18);
-            p.rect(nx, ny - 2, nw, 4, '#8be06a');
+            const ny = mid + 8 - (hi === lo ? 8 : (n.pitch - lo) / (hi - lo) * 18);
+            p.rect(nx, ny - 2, nw, 4, color);
           }
         }
-        p.hit(stepX, y + 2, gw, 28, { cursor: 'pointer', down: () => { host.act('select_channel', { channel: c.name }); host.act('open_view', { view: 'Piano roll' }); } });
+        p.hit(stepX, mid - 14, gw, 28, { cursor: 'pointer', down: () => { host.act('select_channel', { channel: c.name }); host.act('open_view', { view: 'Piano roll' }); } });
       } else {
         const list = cur.steps[c.id] || [];
+        const ph = Math.floor(playhead()) % 16;
         for (let s = 0; s < 16; s++) {
           const on = list.includes(s);
           const sx = stepX + s * stepW;
           const group = Math.floor(s / 4) % 2;
-          const playing = Math.floor(playhead()) % 16 === s && ui.playing && state.mode === 'pattern';
-          p.rrect(sx + 2, y + 3, stepW - 4, 26, 3, on ? (playing ? '#ffe08a' : '#e0a03c') : group ? '#4a5257' : '#3d4549', playing ? '#fff' : null);
-          if (on) p.rect(sx + 6, y + 7, stepW - 12, 3, '#ffd27a');
-          p.hit(sx + 2, y + 3, stepW - 4, 26, { cursor: 'pointer', down: () => { host.act('toggle_step', { channel: c.name, step: s + 1 }); if (list.includes(s) || (pat().steps[c.id] || []).includes(s)) preview(c, 60); } });
+          const playing = ph === s && ui.playing && state.mode === 'pattern';
+          p.rrect(sx + 2, mid - 13, stepW - 4, 26, 3, on ? (playing ? '#ffe08a' : c.muted ? '#8a7350' : '#e0a03c') : group ? '#4a5257' : '#3d4549', playing ? '#fff' : null);
+          if (on) p.rect(sx + 6, mid - 9, stepW - 12, 3, '#ffd27a');
+          p.hit(sx + 2, mid - 13, stepW - 4, 26, { cursor: 'pointer', down: () => { host.act('toggle_step', { channel: c.name, step: s + 1 }); if ((pat().steps[c.id] || []).includes(s)) preview(c, 60); } });
         }
       }
-      y += 40;
-    }
-    p.button(x0 + 104, y + 4, 150, 26, '+  Add channel', (pt) => host.openMenu(pt.x, pt.y, Object.keys(INSTRUMENTS).map(k => ({ label: k })), v => host.act('add_channel', { instrument: v })), { theme: TB, size: 11 });
-    p.text('Step numbers', stepX, y + 18, { size: 10, color: '#6f7f86' });
-    for (let s = 0; s < 16; s += 4) p.text(String(s + 1), stepX + s * stepW + stepW / 2, y + 34, { size: 10, color: '#8d989e', align: 'center' });
+      y += rowH;
+    });
+    p.button(x0 + 122, y + 2, 150, 26, '+  Add channel', (pt) => host.openMenu(pt.x, pt.y, Object.keys(INSTRUMENTS).map(k => ({ label: k })), v => host.act('add_channel', { instrument: v })), { theme: TB, size: 11 });
+    p.text('Right-click a channel name to rename or delete it · click the light to mute', stepX, y + 16, { size: 10, color: '#6f7f86' });
   }
 
-  function drawKnob(p, cx, cy, v) {
+  function drawKnob(p, cx, cy, v, color = '#e3e9ec') {
     p.circle(cx, cy, 9, '#1d2225', '#56636a');
     const a = Math.PI * 0.75 + v * Math.PI * 1.5;
-    p.line(cx, cy, cx + Math.cos(a) * 8, cy + Math.sin(a) * 8, '#e3e9ec', 2);
+    p.line(cx, cy, cx + Math.cos(a) * 8, cy + Math.sin(a) * 8, color, 2);
   }
 
   function drawRoll(p, x0, y0) {
@@ -613,6 +796,15 @@ export function create(task, host) {
       const x = gx + s * stepW;
       p.line(x + 0.5, gy, x + 0.5, gy + gh, s % 16 === 0 ? '#6b7a82' : s % 4 === 0 ? '#45525a' : '#353f44');
       if (s % 16 === 0 && s < 64) p.text('Bar ' + (s / 16 + 1), x + 4, gy + 9, { size: 9, color: '#9fb0b8' });
+    }
+    // ghost notes: the other channels' notes in this pattern, for reference
+    for (const o of state.channels) {
+      if (o.id === c.id) continue;
+      for (const n of cur.notes[o.id] || []) {
+        const ny = gy + (top - n.pitch) * rowH;
+        if (ny < gy - rowH || ny > gy + gh) continue;
+        p.rrect(gx + n.start * stepW + 1, ny + 2, Math.max(3, n.len * stepW - 2), rowH - 4, 2, '#ffffff14', '#ffffff30');
+      }
     }
     const ph = playhead();
     // grid interaction (below notes)
@@ -685,7 +877,7 @@ export function create(task, host) {
       const active = q.id === state.current;
       p.rrect(x0 + 8, y, listW - 16, 24, 3, active ? '#5f8f4f' : '#3b4449');
       p.text(q.name, x0 + 16, y + 12, { size: 11, color: '#eef3f5', max: listW - 30 });
-      p.hit(x0 + 8, y, listW - 16, 24, { cursor: 'pointer', down: () => host.act('select_pattern', { pattern: q.id }) });
+      p.hit(x0 + 8, y, listW - 16, 24, { cursor: 'pointer', down: () => host.act('select_pattern', { pattern: q.id }), right: (pt) => { host.act('select_pattern', { pattern: q.id }); patternMenu(pt.x, pt.y); } });
     });
     // ruler
     p.rect(gx, y0 + 26, W - gx, 20, '#353d42');
@@ -695,7 +887,9 @@ export function create(task, host) {
     for (let t = 0; t < 8; t++) {
       const y = gy + t * trackH;
       p.rect(lanesX, y, headW, trackH - 1, '#3b4449');
-      p.text('Track ' + (t + 1), lanesX + 10, y + trackH / 2, { size: 11, color: '#d9e2e6' });
+      const onTrack = [...new Set(state.clips.filter(c => c.track === t).map(c => c.pattern))];
+      p.text('Track ' + (t + 1), lanesX + 10, y + (onTrack.length === 1 ? trackH / 2 - 7 : trackH / 2), { size: 11, color: '#d9e2e6' });
+      if (onTrack.length === 1) p.text(patByRef(onTrack[0]).name, lanesX + 10, y + trackH / 2 + 8, { size: 9, color: '#9fb0b8', max: headW - 16 });
       for (let b = 0; b < bars; b++) {
         const x = gx + b * barW;
         p.rect(x, y, barW, trackH - 1, Math.floor(b / 4) % 2 ? '#323a3e' : '#2d3438');
@@ -793,12 +987,13 @@ export function create(task, host) {
 
   // ------------------------------------------------------------- describe
   function describe() {
-    const lines = [`FL Studio project "${task.book || task.title}". Open window: ${state.view}. Mode: ${state.mode.toUpperCase()}. Tempo ${state.tempo} BPM. Current pattern: ${pat().name}. Patterns: ${state.patterns.map(p => p.name).join(', ')}.`];
+    const lines = [`FL Studio project "${task.book || task.title}". Open window: ${state.view}. Mode: ${state.mode.toUpperCase()}. Tempo ${state.tempo} BPM. Swing ${state.swing}%. Current pattern: ${pat().name}. Patterns: ${state.patterns.map(p => p.name).join(', ')}.`];
     lines.push('Channel rack (current pattern):');
     for (const c of state.channels) {
       const steps = (pat().steps[c.id] || []).map(s => s + 1);
       const notes = pat().notes[c.id] || [];
-      lines.push(`  ${c.name}${c.id === state.selChannel ? ' [selected]' : ''}: routed to ${c.insert ? 'Insert ' + c.insert : 'Master'}; ` + (isSynth(c) || notes.length ? `${notes.length} piano-roll notes${notes.length ? ' [' + notes.map(n => `${noteName(n.pitch)}@${n.start + 1} len${n.len} vel${n.vel}`).join(', ') + ']' : ''}` : `steps on: ${steps.length ? steps.join(',') : 'none'}`));
+      const extras = [c.muted ? 'MUTED' : '', c.pan ? `pan ${c.pan < 0 ? -c.pan + 'L' : c.pan + 'R'}` : '', Math.round(c.vol * 100) !== 78 ? `vol ${Math.round(c.vol * 100)}%` : ''].filter(Boolean).join(', ');
+      lines.push(`  ${c.name}${c.inst !== c.name ? ' (' + c.inst + ')' : ''}${c.id === state.selChannel ? ' [selected]' : ''}: routed to ${c.insert ? 'Insert ' + c.insert : 'Master'}${extras ? '; ' + extras : ''}; ` + (isSynth(c) || notes.length ? `${notes.length} piano-roll notes${notes.length ? ' [' + notes.map(n => `${noteName(n.pitch)}@${n.start + 1} len${n.len} vel${n.vel}`).join(', ') + ']' : ''}` : `steps on: ${steps.length ? steps.join(',') : 'none'}`));
     }
     if (state.clips.length) lines.push('Playlist clips: ' + state.clips.map(c => `${patByRef(c.pattern).name} on track ${c.track + 1} bars ${c.bar + 1}-${c.bar + c.len}`).join('; '));
     else lines.push('Playlist: empty.');
@@ -807,8 +1002,76 @@ export function create(task, host) {
     return lines.join('\n');
   }
 
+  // ------------------------------------------------------------- locate
+  // Where on screen a person would click to perform an action in the current
+  // view. Used by the scripted example to animate a pointer; null if the
+  // target is not visible.
+  function locate(name, a = {}) {
+    const ty = MENU_H + 22;
+    const viewIdx = VIEWS.indexOf(state.view);
+    if (name === 'open_view') { const i = VIEWS.findIndex(v => v.toLowerCase() === String(a.view).toLowerCase()); return i < 0 ? null : { x: W - 458 + i * 112 + 53, y: ty }; }
+    if (name === 'set_mode') return { x: a.mode === 'song' ? 77 : 32, y: ty };
+    if (name === 'play') return { x: a.on === false ? 165 : 127, y: ty };
+    if (name === 'set_tempo') return { x: 278, y: ty };
+    if (name === 'set_swing') return { x: 652, y: ty, to: { x: 652, y: ty - Math.round((Number(a.percent) - state.swing) * 1.5) } };
+    if (name === 'new_pattern') return { x: 613, y: ty };
+    if (name === 'select_pattern' || name === 'rename_pattern' || name === 'clone_pattern') return { x: 521, y: ty };
+    if (name === 'add_channel') {
+      const inst = Object.keys(INSTRUMENTS).find(k => k.toLowerCase() === String(a.instrument).toLowerCase());
+      if (!inst) return null;
+      const d = DRUMS.indexOf(inst), sy = SYNTHS.indexOf(inst);
+      const y = TOP + 54 + (d >= 0 ? d * 20 : DRUMS.length * 20 + 28 + sy * 20);
+      return { x: 80, y };
+    }
+    const c = a.channel !== undefined ? state.channels.find(o => o.name.toLowerCase() === String(a.channel).toLowerCase()) : null;
+    if (viewIdx === 0 && c) {
+      const g = rackGeom(), i = state.channels.indexOf(c);
+      const mid = g.rowY(i) + (g.rowH - 4) / 2 - 2;
+      if (name === 'toggle_step') { const s = Number((a.steps || [a.step])[0]) - 1; return { x: g.stepX + s * g.stepW + g.stepW / 2, y: mid }; }
+      if (name === 'mute_channel') return { x: g.x0 + 20, y: mid };
+      if (name === 'set_channel_pan') return { x: g.x0 + 44, y: mid, to: { x: g.x0 + 44, y: mid - Math.round((Number(a.pan) - c.pan) / 1.6) } };
+      if (name === 'set_channel_volume') return { x: g.x0 + 70, y: mid };
+      if (name === 'route_channel') return { x: g.x0 + 101, y: mid };
+      if (name === 'select_channel' || name === 'rename_channel') return { x: g.x0 + 197, y: mid };
+    }
+    if (viewIdx === 1 && /_note$/.test(name)) {
+      const x0 = BROWSER_W, gy = TOP + 26, gh = H - TOP - 26 - 84, gw = W - x0 - 54, rowH = 13;
+      const top = state.rollScroll + Math.floor(Math.floor(gh / rowH) / 2), stepW = gw / 64;
+      const at = (pitch, start) => ({ x: x0 + 54 + (start - 1) * stepW + Math.min(8, stepW * 0.6), y: gy + (top - parseNote(pitch)) * rowH + rowH / 2 });
+      const pt = at(a.pitch, a.start);
+      if (pt.y < gy || pt.y > gy + gh) return null;
+      if (name === 'edit_note' && (a.new_pitch !== undefined || a.new_start !== undefined)) return { ...pt, to: at(a.new_pitch ?? a.pitch, a.new_start ?? a.start) };
+      return pt;
+    }
+    if (viewIdx === 2 && /clip$/.test(name)) {
+      const gx = BROWSER_W + 220, gy = TOP + 46, trackH = 52, barW = (W - gx - 4) / 32;
+      const at = (t, b) => ({ x: gx + (b - 1) * barW + barW / 2, y: gy + (t - 1) * trackH + trackH / 2 });
+      if (name === 'move_clip') return { ...at(a.track, a.bar), to: at(a.to_track ?? a.track, a.to_bar ?? a.bar) };
+      return at(a.track, a.bar);
+    }
+    if (viewIdx === 3) {
+      const sx0 = BROWSER_W + 10, sy = TOP + 36, sh = H - TOP - 50, stripW = 72;
+      const ins = a.insert === undefined ? state.selInsert : (() => { try { return insertByRef(a.insert); } catch { return null; } })();
+      if (ins === null) return null;
+      const sx = sx0 + ins * (stripW + 4);
+      if (name === 'select_insert') return { x: sx + stripW / 2, y: sy + 20 };
+      if (name === 'set_insert_volume') {
+        const fy = sy + 70, fh = sh - 120;
+        const v = a.db !== undefined ? DB0 * 10 ** (Number(a.db) / 1.6 / 20) : Number(a.level);
+        return { x: sx + 46, y: fy + fh * (1 - state.inserts[ins].vol), to: { x: sx + 46, y: fy + fh * (1 - clamp(v, 0, 1)) } };
+      }
+      if (name === 'add_effect' || name === 'remove_effect') {
+        const px = sx0 + 9 * (stripW + 4) + 8;
+        const k = name === 'add_effect' ? state.inserts[ins].fx.length : state.inserts[ins].fx.findIndex(f => f.name.toLowerCase() === String(a.effect).toLowerCase());
+        return { x: px + 80, y: sy + 32 + Math.max(0, k) * 30 + 13 };
+      }
+    }
+    return null;
+  }
+
   return {
     kind: 'daw',
+    locate,
     state,
     ui,
     actions,
@@ -819,7 +1082,7 @@ export function create(task, host) {
     dispose() { stopPlayback(); audio?.ac.close?.(); audio = null; },
     afterChange() { if (ui.playing && audio) buildMixer(); },
     afterRestore() { ui.drag = null; },
-    q: { pattern: patByRef, patternBars, channel: (r) => { try { return chan(r); } catch { return null; } }, isSynth, DB0, faderToDb },
+    q: { pattern: patByRef, patternBars, channel: (r) => { try { return chan(r); } catch { return null; } }, isSynth, DB0, faderToDb, noteName, parseNote },
   };
 }
 

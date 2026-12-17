@@ -12,7 +12,7 @@ const help = `Usage: npm run benchmark -- --coach MODEL_A --coach MODEL_B [--out
 --coach MODEL     Repeat for each vision-capable coach on the same endpoint.
 --mock            Offline reference-action replay. Defaults to two mock coaches.
 --plan            Print the fixed protocol and episode schedule without running.
---out DIRECTORY   Default: benchmark-results/pilot-v1 or pilot-v1-mock.
+--out DIRECTORY   Default: benchmark-results/pilot-v3 or pilot-v3-mock.
 --resume          Retry missing and errored episodes in the same directory.
 --endpoint URL    OpenAI-compatible base URL; defaults to OpenRouter.
 --browser PATH    Use a local Chromium executable instead of the pinned browser.
