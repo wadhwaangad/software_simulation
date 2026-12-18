@@ -61,6 +61,8 @@ h1 { font-size: 22px; margin: 6px 0 4px; letter-spacing: -.3px; }
 .rubric li.done { background: var(--green-2); border-color: #bfdccb; color: var(--green); }
 .rubric li.done::before { content: '✓ '; font-weight: 700; }
 .rubric li.flash { animation: flash .9s; }
+.rubric li.pending { border-style: dashed; color: #8a939d; }
+.rubric li.pending::before { content: '⋯ '; }
 @keyframes flash { 0% { transform: scale(1.08); box-shadow: 0 0 0 4px #bfe3cf; } 100% { transform: none; box-shadow: none; } }
 
 .window { border-radius: 10px; overflow: hidden; border: 1px solid #c9d1da; box-shadow: 0 10px 30px #1d2b3a1a, 0 2px 6px #1d2b3a10; background: #fff; }

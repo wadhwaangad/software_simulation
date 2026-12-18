@@ -83,19 +83,28 @@ function loadTask(id) {
   snapshot('Task start');
 }
 
+// While an example plays, the rubric is still evaluated (and milestones
+// logged) after every action, but the chips stay pending: `rubricHeld` is the
+// number of checks revealed so far, or null when the rubric shows live.
+let rubricHeld = null;
+function renderRubric(prev = rubric) {
+  const shown = rubricHeld ?? Infinity;
+  $('#rubric').replaceChildren(...task.checks.map((c, i) => {
+    if (i >= shown) return el('li', 'pending', c.label);
+    const li = el('li', rubric[i] ? 'done' : '', c.label);
+    if (rubric[i] && (rubricHeld !== null ? i === shown - 1 : prev.length && !prev[i])) li.classList.add('flash');
+    return li;
+  }));
+  const n = rubric.slice(0, shown).filter(Boolean).length;
+  $('#score-text').textContent = rubricHeld === 0 ? `– / ${rubric.length}` : `${n} / ${rubric.length}`;
+  $('#score-bar').style.width = (rubric.length ? n / rubric.length * 100 : 0) + '%';
+  $('#score-note').textContent = rubricHeld === 0 ? 'checked when the example ends' : 'rubric checks';
+}
 function updateRubric() {
   if (!task || !ws.app) return;
   const prev = rubric;
   rubric = evaluate(task, ws.app);
-  const list = $('#rubric');
-  list.replaceChildren(...task.checks.map((c, i) => {
-    const li = el('li', rubric[i] ? 'done' : '', c.label);
-    if (rubric[i] && prev.length && !prev[i]) li.classList.add('flash');
-    return li;
-  }));
-  const n = rubric.filter(Boolean).length;
-  $('#score-text').textContent = `${n} / ${rubric.length}`;
-  $('#score-bar').style.width = (rubric.length ? n / rubric.length * 100 : 0) + '%';
+  renderRubric(prev);
   if (prev.length === rubric.length) {
     rubric.forEach((pass, i) => {
       if (pass !== prev[i]) {
@@ -404,9 +413,10 @@ async function playExample(app) {
   lock(true);
   const wait = ms => new Promise(r => { const t = setTimeout(r, ms); signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
   try {
+    rubricHeld = 0;
     loadTask(EXAMPLE.task);
     await ws.ghostTo(W * 0.55, H * 0.55, 10);
-    bubble('system', `Example session · ${task.title} · scripted coach and learner, no API key needed. Watch the window and the rubric above.`);
+    bubble('system', `Example session · ${task.title} · scripted coach and learner, no API key needed. The rubric above is checked when the session ends.`);
     session.log('example_start', { task: task.id });
     status('Example: the learner opens the session…');
     await wait(900);
@@ -445,9 +455,18 @@ async function playExample(app) {
     // Stopping the example silences the beat; a finished example keeps playing.
     if (signal.aborted && ws.app.ui?.playing) ws.act('play', { on: false }, 'learner');
     const n = rubric.filter(Boolean).length;
+    // Reveal the held rubric: all at once if stopped, one check at a time if finished.
+    if (signal.aborted) { rubricHeld = null; renderRubric(); }
+    else {
+      status('Example finished. Checking the result against the rubric…');
+      await new Promise(r => setTimeout(r, 700));
+      for (let i = 1; i <= rubric.length; i++) { rubricHeld = i; renderRubric(); await new Promise(r => setTimeout(r, 450)); }
+      rubricHeld = null; renderRubric();
+    }
     status(signal.aborted ? 'Example stopped.' : `Example finished: ${n}/${rubric.length} rubric checks passed. Reset the task to try it yourself, or add an API key to evaluate a real coach.`, signal.aborted ? '' : 'ok');
     session.log('example_end', { task: task.id, passed: n, total: rubric.length, stopped: signal.aborted });
   } finally {
+    if (rubricHeld !== null) { rubricHeld = null; renderRubric(); }
     ws.ghostHide();
     demo = null;
     lock(false);
