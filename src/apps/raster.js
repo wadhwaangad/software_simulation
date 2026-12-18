@@ -1805,6 +1805,42 @@ export function create(task, host) {
     return lines.join('\n');
   }
 
+  // Where an action's control is on screen, for the example's demo pointer.
+  // Returns { x, y } (plus { to } for drags) or null when it is off screen.
+  function locate(name, a = {}) {
+    const menuX = { File: 52, Edit: 88, Image: 131, Layer: 176, Select: 262, Filter: 307 };
+    const my = MENU_H / 2, bb = H - 30, blendY = LAYERS_Y + 44;
+    const button = i => ({ x: PX + PANEL_W - 10 - (6 - i) * 34 + 15, y: bb + 15 });
+    const row = ref => {
+      const rows = layerRows(), want = String(ref ?? active()?.name ?? '').toLowerCase();
+      const i = rows.findIndex(r => r.layer?.name.toLowerCase() === want);
+      const y = LAYERS_Y + 64 + i * ROW_H - ui.scroll + ROW_H / 2;
+      return i < 0 || y > bb ? null : { x: PX + 150, y, eye: { x: PX + 16, y } };
+    };
+    const v = view(), scr = (x, y) => ({ x: v.ox + x * v.s, y: v.oy + y * v.s });
+    switch (name) {
+      case 'select_layer': return row(a.layer);
+      case 'add_style': case 'remove_style': return button(0);
+      case 'add_mask': return button(1);
+      case 'add_adjustment': case 'add_fill_layer': return button(2);
+      case 'new_layer': return button(4);
+      case 'delete_layer': return button(5);
+      case 'set_layer':
+        if (a.blend !== undefined) return { x: PX + 85, y: blendY };
+        if (a.opacity !== undefined) return { x: PX + 249, y: blendY };
+        return a.visible !== undefined ? row(a.layer)?.eye ?? null : row(a.layer);
+      case 'select_subject': case 'select_sky': case 'invert_selection': case 'deselect': return { x: menuX.Select, y: my };
+      case 'export': return { x: menuX.File, y: my };
+      case 'canvas_size': case 'image_size': case 'set_mode': return { x: menuX.Image, y: my };
+      case 'add_text': return { ...scr(num(a.x ?? 0, 'x'), num(a.y ?? 0, 'y')), y: scr(0, num(a.y ?? 0, 'y')).y + 12 };
+      case 'select': {
+        const x = num(a.x ?? 0, 'x'), y = num(a.y ?? 0, 'y');
+        return { ...scr(x, y), to: scr(x + num(a.width ?? 0, 'width'), y + num(a.height ?? 0, 'height')) };
+      }
+      default: return null;
+    }
+  }
+
   return {
     kind: 'raster',
     state,
@@ -1813,6 +1849,7 @@ export function create(task, host) {
     render,
     onKey,
     describe,
+    locate,
     animating: () => !!state.selection || !!ui.drag || host.edit?.id === 'new-text',
     afterRestore() { ui.drag = null; ui.crop = null; ui.dialog = null; },
     dispose() { ui.cache = null; offPhoto(); },

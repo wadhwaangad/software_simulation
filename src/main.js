@@ -6,7 +6,7 @@ import { W, H } from './ui/kit.js';
 import { TASKS, evaluate, APP_ORDER, KINDS } from './tasks.js';
 import { coachTurn } from './coach.js';
 import { learnerTurn, OPENERS, PERSONAS, DEFAULT_LEARNER_MODEL } from './learner.js';
-import { EXAMPLE } from './example.js';
+import { EXAMPLES } from './example.js';
 import { Session, loadHistory, saveRun, clearHistory, historyCSV, download } from './session.js';
 
 const $ = s => document.querySelector(s);
@@ -131,11 +131,16 @@ function renderWelcome() {
     starters.append(b);
   }
   w.append(starters);
-  const demo = el('button', 'example-btn', '▶ Watch an example session');
-  demo.type = 'button';
-  demo.title = 'A scripted coach and learner build a trap beat in FL Studio. No API key needed.';
-  demo.onclick = playExample;
-  w.append(demo);
+  const demos = el('div', 'example-row');
+  for (const [app, label, tip] of [['FL Studio', '▶ FL Studio example', 'A scripted coach and learner build a trap beat, with a melody and a drop. No API key needed.'],
+    ['Photoshop', '▶ Photoshop example', 'A scripted coach and learner make a video thumbnail pop. No API key needed.']]) {
+    const demo = el('button', 'example-btn', label);
+    demo.type = 'button';
+    demo.title = tip;
+    demo.onclick = () => playExample(app);
+    demos.append(demo);
+  }
+  w.append(demos);
   box.append(w);
   updateContextNote();
 }
@@ -386,8 +391,10 @@ function renderMetrics(r) {
 // The learner's actions go through ws.act like any run, so the rubric, event
 // log and replay snapshots update live.
 let demo = null;
-async function playExample() {
+// app: which app's example to play; defaults to the current task's app.
+async function playExample(app) {
   if (run || busy || demo) return;
+  const EXAMPLE = EXAMPLES[typeof app === 'string' ? app : task.app] || EXAMPLES['FL Studio'];
   demo = new AbortController();
   const { signal } = demo;
   const lock = on => {

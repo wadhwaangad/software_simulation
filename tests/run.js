@@ -2,7 +2,7 @@ import { HeadlessHost, Workspace } from '../src/workspace.js';
 import { Session } from '../src/session.js';
 import { TASKS, evaluate, KINDS } from '../src/tasks.js';
 import { SOLUTIONS } from './solutions.js';
-import { EXAMPLE } from '../src/example.js';
+import { EXAMPLE, PS_EXAMPLE, EXAMPLES } from '../src/example.js';
 
 const out = [];
 let failures = 0;
@@ -152,6 +152,31 @@ for (const task of TASKS) {
       'example: ends in SONG mode with a melody intro and the beat dropping at bar 3', JSON.stringify({ trap: bars(trap.id), melody: bars(melody.id) }));
   }
   ok(evaluate(task, host.app).every(Boolean), 'example: session ends with every rubric check passed');
+  host.app.dispose?.();
+}
+
+// ------------------------------------------- scripted Photoshop example
+{
+  const task = TASKS.find(t => t.id === PS_EXAMPLE.task);
+  ok(!!task && task.app === 'Photoshop' && EXAMPLES.Photoshop === PS_EXAMPLE && EXAMPLES['FL Studio'] === EXAMPLE, 'Photoshop example: exists and is registered per app');
+  const host = new HeadlessHost(task);
+  const seen = [];
+  let err = null, located = 0, total = 0; const lost = [];
+  PS_EXAMPLE.steps.forEach((step, i) => {
+    for (const [name, args] of step.actions) {
+      total++;
+      if (host.app.locate(name, args)) located++; else lost.push(name + ' ' + JSON.stringify(args));
+      const r = host.act(name, args);
+      if (!r.ok && !err) err = `step ${i + 1} ${name} → ${r.error}`;
+    }
+    seen.push(evaluate(task, host.app));
+  });
+  ok(!err, 'Photoshop example: every scripted action succeeds', err);
+  ok(located === total, 'Photoshop example: the demo pointer can find every control it uses', `${located}/${total} missing ${lost.join(', ')}`);
+  ok(seen[1][1] && !seen[1][0], 'Photoshop example: the stroke added before the mask outlines the whole photo (the mistake)', JSON.stringify(seen[1]));
+  ok(seen[2][0] && seen[2][1], 'Photoshop example: after the diagnosis the creator is cut out and the stroke follows her', JSON.stringify(seen[2]));
+  ok(PS_EXAMPLE.steps.some(s => s.move === 'Diagnosis') && PS_EXAMPLE.steps.at(-1).move === 'Confirmation', 'Photoshop example: follows the coaching arc through diagnosis to confirmation');
+  ok(evaluate(task, host.app).every(Boolean), 'Photoshop example: session ends with every rubric check passed');
   host.app.dispose?.();
 }
 

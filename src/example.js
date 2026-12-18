@@ -1,4 +1,5 @@
-// A scripted example session that shows how the lab works without an API key.
+// Scripted example sessions that show how the lab works without an API key,
+// one per app: EXAMPLES['FL Studio'] and EXAMPLES.Photoshop.
 // The coach's messages are preloaded; the "learner" performs each step through
 // the same action API the UI and the simulated learner use, so the window, the
 // action chips, the event log and the live rubric all behave as in a real run.
@@ -7,7 +8,7 @@
 // layer is heard as it is added: drums, 808, a bell melody, a pad with
 // reverb and delay, and finally a drop arranged in the Playlist.
 //
-// Task: Trap Beat at 140 (FL Studio). Following DigitalCoach's session format,
+// FL Studio · Trap Beat at 140. Following DigitalCoach's session format,
 // the learner makes a realistic mistake (a house-style backbeat), and the
 // coach diagnoses it from the screen and explains the concept: half-time feel.
 
@@ -129,3 +130,70 @@ export const EXAMPLE = {
     },
   ],
 };
+
+// Photoshop · Video Thumbnail That Pops. The learner adds the white sticker
+// outline before cutting the creator out, so the Stroke draws a box around
+// the whole photo. The coach diagnoses it from the screen and explains why:
+// a layer style follows the layer's visible edge, and a mask changes that edge.
+export const PS_EXAMPLE = {
+  task: 'ps-thumbnail',
+  opener: 'Hi! I\'m making a thumbnail for my travel video, but it looks flat next to the ones in my feed. How do people make them pop?',
+  steps: [
+    {
+      move: 'Plan',
+      coach: 'A thumbnail has to read at the size of a postage stamp, so we\'ll go big and bold in four moves: **cut her out**, give her a **sticker outline**, add a **huge title**, then **boost the city**. Start in the Layers panel: click the **Creator** layer so it\'s the one we edit.',
+      actions: [['select_layer', { layer: 'Creator' }]],
+      say: 'Creator is highlighted. It\'s the photo with the yellow background, sitting on top of the city.',
+    },
+    {
+      move: 'Exploration',
+      coach: 'Good. That white sticker outline is a layer style. Click the **fx** button at the bottom of the Layers panel and try a white **Stroke**, about **8 px**.',
+      actions: [['add_style', { layer: 'Creator', style: 'stroke', size: 8, color: '#ffffff' }]],
+      say: 'Hmm. I got a white box around the whole photo, not around her. The yellow background is still there too.',
+    },
+    {
+      move: 'Diagnosis',
+      coach: 'Good eye. Look at the canvas: the outline traces the **photo\'s rectangle**, because a Stroke follows the layer\'s *visible edge*, and right now the whole yellow backdrop is visible. Change the edge, not the stroke. With Creator still selected, choose **Select ▸ Subject**, then click **Add layer mask** (◐). The stroke you already added should follow along.',
+      actions: [['select_subject', {}], ['add_mask', { layer: 'Creator' }]],
+      say: 'Whoa, the outline jumped to her shape, flowers and all. It looks like a sticker now!',
+    },
+    {
+      move: 'Direct instruction',
+      coach: 'Now the title. Choose the **Type** tool, click in the empty sky on the left and type **I TRIED IT** in **Impact** at about **110 px**, in a bright yellow like **#ffd23f**. Then use **fx ▸ Stroke** again to give it an **8 px black** outline, so it reads on any background.',
+      actions: [
+        ['add_text', { text: 'I TRIED IT', x: 60, y: 220, size: 110, color: '#ffd23f', font: 'Impact', weight: 400, name: 'Title' }],
+        ['add_style', { layer: 'Title', style: 'stroke', size: 8, color: '#000000' }],
+      ],
+      say: 'It\'s HUGE, but you can read it instantly. The yellow matches the flowers.',
+    },
+    {
+      move: 'Explanation',
+      coach: 'The city looks a bit flat next to her. Click the **Background** layer and add a **Vibrance** adjustment at **+50**, **clipped** to the Background (Alt-click between the layers). Clipping matters: Vibrance on its own changes everything below it, and her skin tones would shift too.',
+      actions: [
+        ['select_layer', { layer: 'Background' }],
+        ['add_adjustment', { type: 'Vibrance', vibrance: 50, clip: true }],
+      ],
+      say: 'The city lights look neon now, and she still looks natural. That\'s the clipping, right?',
+    },
+    {
+      move: 'Feedback',
+      coach: 'Exactly right. Every check is green except one: delivering it. Choose **File ▸ Export As**, pick **JPG** and set the width to **1280 px**, the size video sites expect.',
+      actions: [['export', { format: 'JPG', quality: 85, width: 1280, name: 'thumbnail' }]],
+      say: 'Exported thumbnail.jpg at 1280 × 720. It honestly looks like a real YouTuber\'s thumbnail. 🔥',
+    },
+    {
+      move: 'Reflection',
+      coach: 'It does. Quick question: you never touched the Stroke settings again, so **why did the outline jump from the rectangle to her silhouette** when you added the mask?',
+      actions: [],
+      say: 'Because the stroke follows whatever part of the layer is visible. The mask hid the background, so the visible edge became her outline.',
+    },
+    {
+      move: 'Confirmation',
+      coach: 'Perfect. That\'s why pros cut out first and style second, and you can change the mask later without redoing the outline. Next, try a **Drop Shadow** on her for depth, or swap the title colour and watch the outline keep up.',
+      actions: [],
+      say: null,
+    },
+  ],
+};
+
+export const EXAMPLES = { 'FL Studio': EXAMPLE, Photoshop: PS_EXAMPLE };

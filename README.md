@@ -18,11 +18,13 @@ Every task has a type. The type is shown next to the app badge, and you can run 
 
 Fix tasks test diagnosis: the coach has to work out from the screenshot what is wrong. Examples include two notes outside the key, a pad that muddies the bass, a horizon that is 3° off, an inverted layer mask, or a watermark set to Multiply over a dark photo. Modify tasks test whether the coach keeps the existing work intact. For example, the coach should raise only the pad by an octave, or recolor a product with a masked adjustment layer instead of painting over the photo.
 
-## Example session
+## Example sessions
 
-Click **Watch an example session** in the coach panel, or **Watch an example** under *Evaluate a coach*. You don't need an API key. A scripted coach guides a learner through building a **140 BPM trap beat** in the real FL Studio window. A demo pointer glides to each control before it is used: step buttons, the Browser, the Piano roll, the Playlist, and the transport.
+There are two scripted sessions, one per app. Click **FL Studio example** or **Photoshop example** in the coach panel. **Watch an example** under *Evaluate a coach* plays the one for the current task's app. You don't need an API key. A demo pointer glides to each control before it is used.
 
-Partway through, the learner makes a common mistake. Coming from house music, they put the snare on steps 5 and 13, and the beat sounds rushed. The coach diagnoses this from the screen and explains half-time feel. The learner then adds hats and an 808 that is locked to the kick, arranges four bars, switches to SONG mode, and presses play. The session ends with the finished beat playing.
+**FL Studio: a trap beat.** The beat starts looping after the first step, so every layer is heard as it is added. Partway through, the learner makes a common mistake. Coming from house music, they put the snare on steps 5 and 13, and the beat sounds rushed. The coach diagnoses this from the screen and explains half-time feel. The learner then adds hats and an 808 locked to the kick, a C-minor bell melody, and a pad on the i–VI chords with reverb and delay on the bells. Finally the learner arranges a drop in the Playlist: the melody plays alone for two bars before the drums come in.
+
+**Photoshop: a video thumbnail.** The learner adds a white sticker outline to the creator before cutting her out, so the Stroke draws a box around the whole photo. The coach explains that a layer style follows the layer's visible edge. After Select Subject and a mask, the outline wraps her silhouette. The learner then adds a bold title, boosts the city with a clipped Vibrance adjustment, and exports a 1280 × 720 JPG.
 
 Each coach message is labelled with its coaching method from the paper (Plan, Direct instruction, Diagnosis, Explanation, Reflection and so on). Every step runs through the action API, so the rubric, event log and replay update just as they do in a real evaluation. The script is in `src/example.js`.
 
@@ -131,7 +133,7 @@ src/coach.js              coach prompt and turn
 src/learner.js            simulated learner personas, prompt and action parsing
 src/llm.js                OpenAI-compatible client
 src/session.js            event log, snapshots, run history, export
-src/example.js            scripted example session (no API key)
+src/example.js            scripted example sessions, one per app (no API key)
 ```
 
 To add a task, add an entry to `src/tasks.js` with a `setup` and `checks`, and add a reference solution to `tests/solutions.js`. To add an action, add it to the app's `actions` map with `args`, `help` and `run`. The simulated learner sees `args` and `help`, and the UI calls `run` through `host.act`.
