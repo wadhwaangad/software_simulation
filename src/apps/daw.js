@@ -395,7 +395,10 @@ export function create(task, host) {
     const ac = new AudioContext();
     const master = ac.createGain();
     master.gain.value = 0.7;
-    master.connect(ac.destination);
+    // Gentle glue compression so stacked layers stay full without clipping.
+    const glue = ac.createDynamicsCompressor();
+    glue.threshold.value = -14; glue.ratio.value = 3; glue.attack.value = 0.01; glue.release.value = 0.2;
+    master.connect(glue); glue.connect(ac.destination);
     const noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
     const d = noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -476,6 +479,29 @@ export function create(task, host) {
       drive.curve = curve;
       g.gain.setValueAtTime(amp * 0.75, when); g.gain.setTargetAtTime(0, when + Math.max(0.05, len), 0.12);
       o.connect(drive); drive.connect(g); o.start(when); o.stop(when + len + 0.8);
+    } else if (kind === 'Pluck' || kind === 'Pad' || kind === 'Lead synth') {
+      // Detuned oscillator stacks: a glassy bell for Pluck, a wide Pad, a
+      // buzzy Lead. Each voice is a few cents apart, which makes them shimmer.
+      const f = 440 * 2 ** ((pitch - 69) / 12);
+      const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.connect(g);
+      const voice = (type, detune, mult = 1, level = 1) => {
+        const o = ac.createOscillator(); o.type = type; o.frequency.value = f * mult; o.detune.value = detune;
+        const v = ac.createGain(); v.gain.value = level; o.connect(v); v.connect(lp);
+        o.start(when); o.stop(when + len + (kind === 'Pad' ? 1.6 : 1.4));
+      };
+      if (kind === 'Pluck') {
+        voice('sawtooth', -7); voice('sawtooth', 7); voice('sine', 0, 2, 0.9); voice('sine', 3, 4, 0.25);
+        lp.Q.value = 2; lp.frequency.setValueAtTime(5200, when); lp.frequency.exponentialRampToValueAtTime(650, when + 0.35);
+        g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(amp * 0.16, when + 0.004); g.gain.setTargetAtTime(0, when + 0.01, 0.24);
+      } else if (kind === 'Pad') {
+        voice('sawtooth', -12); voice('sawtooth', 0); voice('sawtooth', 12); voice('sine', 0, 0.5, 0.6);
+        lp.frequency.setValueAtTime(700, when); lp.frequency.linearRampToValueAtTime(1700, when + Math.max(0.4, len));
+        g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(amp * 0.09, when + 0.35); g.gain.setTargetAtTime(0, when + Math.max(len, 0.35), 0.35);
+      } else {
+        voice('square', -6); voice('sawtooth', 6, 1, 0.7);
+        lp.frequency.value = 3200;
+        g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(amp * 0.16, when + 0.005); g.gain.setTargetAtTime(0, when + Math.max(len - 0.02, 0.005), 0.05);
+      }
     } else {
       const f = 440 * 2 ** ((pitch - 69) / 12);
       const o = ac.createOscillator();
@@ -514,11 +540,19 @@ export function create(task, host) {
     buildMixer();
     stopTimer();
     ui.playing = true;
-    const stepDur = 60 / state.tempo / 4;
+    let tempo = state.tempo, stepDur = 60 / tempo / 4;
     ui.startTime = a.ac.currentTime + 0.06;
     let next = 0;
-    const songLen = Math.max(1, ...state.clips.map(c => c.bar + c.len)) * 16;
     a.timer = setInterval(() => {
+      // Edits made while playing are heard at once: a tempo change keeps the
+      // next step where it was due and only changes the spacing after it,
+      // and the song loop grows as clips are painted.
+      if (state.tempo !== tempo) {
+        const due = ui.startTime + next * stepDur;
+        tempo = state.tempo; stepDur = 60 / tempo / 4;
+        ui.startTime = due - next * stepDur;
+      }
+      const songLen = Math.max(1, ...state.clips.map(c => c.bar + c.len)) * 16;
       const horizon = a.ac.currentTime + 0.12;
       while (ui.startTime + next * stepDur < horizon) {
         const idx = state.mode === 'song' ? next % songLen : next;

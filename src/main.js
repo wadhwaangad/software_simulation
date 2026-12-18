@@ -435,6 +435,8 @@ async function playExample() {
       snapshot(`Example step ${i + 1}: ${step.move}`);
       await wait(900);
     }
+    // Stopping the example silences the beat; a finished example keeps playing.
+    if (signal.aborted && ws.app.ui?.playing) ws.act('play', { on: false }, 'learner');
     const n = rubric.filter(Boolean).length;
     status(signal.aborted ? 'Example stopped.' : `Example finished: ${n}/${rubric.length} rubric checks passed. Reset the task to try it yourself, or add an API key to evaluate a real coach.`, signal.aborted ? '' : 'ok');
     session.log('example_end', { task: task.id, passed: n, total: rubric.length, stopped: signal.aborted });

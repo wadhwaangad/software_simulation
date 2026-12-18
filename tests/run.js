@@ -145,7 +145,12 @@ for (const task of TASKS) {
   ok(JSON.stringify(seen[2].snare) === '[4,12]' && !seen[2].rubric[1], 'example: the learner\'s house backbeat fails the half-time check (the mistake)', JSON.stringify(seen[2]));
   ok(JSON.stringify(seen[3].snare) === '[8]' && seen[3].rubric[1], 'example: after the diagnosis the snare is half-time', JSON.stringify(seen[3]));
   ok(EXAMPLE.steps.some(s => s.move === 'Diagnosis') && EXAMPLE.steps.at(-1).move === 'Confirmation', 'example: follows the coaching arc through diagnosis to confirmation');
-  ok(host.app.state.mode === 'song' && host.app.state.clips.length === 4, 'example: ends arranged in SONG mode');
+  {
+    const st = host.app.state, melody = st.patterns.find(p => p.name === 'Melody'), trap = st.patterns.find(p => p.name === 'Trap');
+    const bars = id => st.clips.filter(c => c.pattern === id).flatMap(c => Array.from({ length: c.len }, (_, k) => c.bar + k)).sort((a, b) => a - b);
+    ok(st.mode === 'song' && JSON.stringify(bars(trap.id)) === '[2,3,4,5]' && JSON.stringify(bars(melody.id)) === '[0,1,2,3,4,5]',
+      'example: ends in SONG mode with a melody intro and the beat dropping at bar 3', JSON.stringify({ trap: bars(trap.id), melody: bars(melody.id) }));
+  }
   ok(evaluate(task, host.app).every(Boolean), 'example: session ends with every rubric check passed');
   host.app.dispose?.();
 }

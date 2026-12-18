@@ -3,13 +3,20 @@
 // the same action API the UI and the simulated learner use, so the window, the
 // action chips, the event log and the live rubric all behave as in a real run.
 // In the browser a demo pointer glides to each control before it is used (the
-// app's locate() says where), and the finished song plays at the end.
+// app's locate() says where). The beat loops from the first step, so each
+// layer is heard as it is added: drums, 808, a bell melody, a pad with
+// reverb and delay, and finally a drop arranged in the Playlist.
 //
 // Task: Trap Beat at 140 (FL Studio). Following DigitalCoach's session format,
 // the learner makes a realistic mistake (a house-style backbeat), and the
 // coach diagnoses it from the screen and explains the concept: half-time feel.
 
 const steps = (channel, list) => list.map(step => ['toggle_step', { channel, step }]);
+// A two-bar bell melody in C minor: [pitch, start, length, velocity].
+const MELODY = [
+  ['C5', 1, 2, 100], ['G5', 3, 2, 80], ['D#5', 5, 2, 90], ['G5', 7, 2, 76], ['G#5', 9, 3, 104], ['G5', 12, 2, 84], ['D#5', 15, 2, 88],
+  ['G#5', 17, 2, 100], ['D#5', 19, 2, 80], ['C5', 21, 2, 90], ['D#5', 23, 2, 76], ['G5', 25, 3, 104], ['D#5', 28, 2, 84], ['D5', 31, 2, 92],
+];
 
 export const EXAMPLE = {
   task: 'fl-trap',
@@ -17,9 +24,9 @@ export const EXAMPLE = {
   steps: [
     {
       move: 'Plan',
-      coach: 'Trap is fast and slow at the same time. The tempo sits around **140 BPM**, but the drums move at half that speed. We\'ll build it in four layers: **kick**, **snare**, **hi-hats**, then an **808** bass. First set the tempo: drag the tempo display in the toolbar up to **140**.',
-      actions: [['set_tempo', { bpm: 140 }]],
-      say: 'The tempo says 140 now. That feels really fast already.',
+      coach: 'Trap is fast and slow at the same time. The tempo sits around **140 BPM**, but the drums move at half that speed. We\'ll build the beat in four layers, **kick**, **snare**, **hi-hats** and an **808**, then put a melody and a drop on top. First set the tempo: drag the tempo display in the toolbar up to **140**, then press **play** and leave it looping so you hear every layer come in.',
+      actions: [['set_tempo', { bpm: 140 }], ['play', { on: true }]],
+      say: 'The tempo says 140 now and it\'s playing, but it\'s silent so far.',
     },
     {
       move: 'Direct instruction',
@@ -59,14 +66,54 @@ export const EXAMPLE = {
     },
     {
       move: 'Feedback',
-      coach: 'Nice touch. D#2 is in C minor, so it fits. Each 808 starts exactly on a kick, so they punch as one sound. Now let\'s hear it as a song: open the **Playlist**, paint **Trap** on bars **1–4**, switch the transport to **SONG** and press **play**.',
+      coach: 'Nice touch. D#2 is in C minor, so it fits. Each 808 starts exactly on a kick, so they punch as one sound. Now lock the beat into a song: open the **Playlist**, paint **Trap** on bars **1–4** and switch the transport to **SONG**. It keeps playing while you work.',
       actions: [
         ['open_view', { view: 'Playlist' }],
         ...[1, 2, 3, 4].map(bar => ['place_clip', { pattern: 'Trap', track: 1, bar }]),
         ['set_mode', { mode: 'song' }],
+      ],
+      say: 'It\'s still looping, now from the Playlist. It sounds like a real trap beat already!',
+    },
+    {
+      move: 'Direct instruction',
+      coach: 'Now the part people hum: a dark **bell melody**. Click **+** for a new pattern called **Melody**, add a **Pluck**, and draw a two-bar line in C minor that circles the chord: **C–G–E♭–G–A♭–G–E♭** in bar 1 and **A♭–E♭–C–E♭–G–E♭–D** in bar 2, mostly two steps apart. Then paint **Melody** on track 2 at bars **1** and **3**.',
+      actions: [
+        ['new_pattern', { name: 'Melody' }],
+        ['add_channel', { instrument: 'Pluck' }],
+        ['open_view', { view: 'Piano roll' }],
+        ...MELODY.map(([pitch, start, length, velocity]) => ['add_note', { channel: 'Pluck', pitch, start, length, velocity }]),
+        ['open_view', { view: 'Playlist' }],
+        ['place_clip', { pattern: 'Melody', track: 2, bar: 1 }],
+        ['place_clip', { pattern: 'Melody', track: 2, bar: 3 }],
+      ],
+      say: 'Wait, that\'s so eerie. It sounds like a movie soundtrack now.',
+    },
+    {
+      move: 'Explanation',
+      coach: 'That eeriness is the minor key. Underline it with a **Pad**: in the Melody pattern hold **Cm** (C4, E♭4, G4) through bar 1 and **A♭** (A♭3, C4, E♭4) through bar 2. Going from the i chord to the VI is the classic sad trap move. Then give the bells some space: route the **Pluck** to Mixer insert **5** and add **Fruity Reeverb 2** and **Fruity Delay 3**, so every note echoes into the dark.',
+      actions: [
+        ['open_view', { view: 'Piano roll' }],
+        ['add_channel', { instrument: 'Pad' }],
+        ...[['C4', 1], ['D#4', 1], ['G4', 1], ['G#3', 17], ['C4', 17], ['D#4', 17]].map(([pitch, start]) => ['add_note', { channel: 'Pad', pitch, start, length: 16, velocity: 80 }]),
+        ['open_view', { view: 'Channel rack' }],
+        ['route_channel', { channel: 'Pluck', insert: 5 }],
+        ['open_view', { view: 'Mixer' }],
+        ['add_effect', { insert: 5, effect: 'Fruity Reeverb 2' }],
+        ['add_effect', { insert: 5, effect: 'Fruity Delay 3' }],
+      ],
+      say: 'The echo on the bells… okay, this is actually beautiful.',
+    },
+    {
+      move: 'Direct instruction',
+      coach: 'Last producer trick: the **drop**. Hold the drums back so they hit harder when they arrive. In the Playlist, drag the **Trap** clips from bars **1** and **2** to bars **5** and **6**, and paint **Melody** at bar **5**. Now the bells play alone for two bars and the beat slams in at bar 3. Press **play** to hear it from the top.',
+      actions: [
+        ['open_view', { view: 'Playlist' }],
+        ['move_clip', { track: 1, bar: 1, to_bar: 5 }],
+        ['move_clip', { track: 1, bar: 2, to_bar: 6 }],
+        ['place_clip', { pattern: 'Melody', track: 2, bar: 5 }],
         ['play', { on: true }],
       ],
-      say: 'It\'s playing! It actually sounds like a real trap beat. 🔥',
+      say: 'THE DROP. The drums hitting after the bells gave me chills. 🔥',
     },
     {
       move: 'Reflection',
@@ -76,7 +123,7 @@ export const EXAMPLE = {
     },
     {
       move: 'Confirmation',
-      coach: 'Perfect. Half-time snare, syncopated kick, fast hats and an 808 locked to the kick: that\'s the whole trap recipe. Try a **hi-hat roll** next, or move one kick to see how the bounce changes.',
+      coach: 'Perfect. Half-time snare, syncopated kick, fast hats and an 808 locked to the kick: that\'s the whole trap recipe, and the bells and the drop turn it into a track. Try a **hi-hat roll** next, or move one kick to see how the bounce changes.',
       actions: [],
       say: null,
     },
